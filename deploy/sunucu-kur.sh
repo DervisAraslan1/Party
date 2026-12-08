@@ -11,9 +11,18 @@ HOST="${1:-party.voidsoft.com.tr}"
 SSH_HOST="${SSH_HOST:-voidsoft}"
 if [[ ! "$HOST" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; then echo "geçersiz alan adı: $HOST" >&2; exit 1; fi
 
-echo "==> paketleniyor"
+# İndirme sayfasındaki APK: build.gradle'daki sürümün dist/ çıktısı
+ver=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+apk="dist/Party-$ver.apk"
+[ -f "$apk" ] || { echo "APK yok: $apk (önce ./gradlew assembleRelease ve dist/'e kopyala)" >&2; exit 1; }
+
+echo "==> paketleniyor (APK $ver)"
 stage=$(mktemp -d)
 cp deploy/Dockerfile server/main.js server/package.json server/package-lock.json "$stage/"
+cp -r server/public "$stage/public"
+cp "$apk" "$stage/public/Party.apk"
+size=$(wc -c < "$apk")
+printf '{"version":"%s","sizeMb":"%s"}\n' "$ver" "$(awk "BEGIN{printf \"%.1f\", $size/1048576}")" > "$stage/public/version.json"
 tar -czf "$stage.tgz" -C "$stage" .
 scp -q "$stage.tgz" "$SSH_HOST:/tmp/party-build.tgz"
 rm -rf "$stage" "$stage.tgz"

@@ -6,3 +6,5 @@ dist/
 *.jks
 key.properties
 node_modules/
+server/public/Party.apk
+server/public/version.json

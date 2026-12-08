@@ -1,6 +1,8 @@
 // Party röle sunucusu: oda kodu başına birkaç istemci, mesajları odadaki diğerlerine iletir.
 // Hiçbir şey kalıcı saklanmaz. Saat eşitleme için ping/pong (sunucu saati).
 import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
 import { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.PORT || 8790);
@@ -11,7 +13,37 @@ const ROOM_RE = /^[A-Z0-9]{4,8}$/;
 /** @type {Map<string, {clients: Map<string, any>, host: string|null}>} */
 const rooms = new Map();
 
+// İndirme sayfası: public/ altındaki birkaç dosya (index.html, icon.svg, Party.apk, version.json)
+const PUBLIC_DIR = process.env.PUBLIC_DIR || path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "public");
+const STATIC = {
+  "/": ["index.html", "text/html; charset=utf-8", "no-cache"],
+  "/icon.svg": ["icon.svg", "image/svg+xml", "public, max-age=86400"],
+  "/version.json": ["version.json", "application/json", "no-cache"],
+  "/Party.apk": ["Party.apk", "application/vnd.android.package-archive", "no-cache"],
+};
+
+function serveStatic(req, res) {
+  const url = (req.url || "/").split("?")[0];
+  const entry = STATIC[url];
+  if (!entry || (req.method !== "GET" && req.method !== "HEAD")) return false;
+  const file = path.join(PUBLIC_DIR, entry[0]);
+  let st;
+  try { st = fs.statSync(file); } catch { return false; }
+  const headers = { "content-type": entry[1], "content-length": st.size, "cache-control": entry[2],
+                    "x-content-type-options": "nosniff" };
+  if (url === "/Party.apk") {
+    let v = "";
+    try { v = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "version.json"), "utf8")).version || ""; } catch {}
+    headers["content-disposition"] = `attachment; filename="Party${v ? "-" + v : ""}.apk"`;
+  }
+  res.writeHead(200, headers);
+  if (req.method === "HEAD") { res.end(); return true; }
+  fs.createReadStream(file).pipe(res);
+  return true;
+}
+
 const server = http.createServer((req, res) => {
+  if (serveStatic(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size }));

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Party · Netflix'i birlikte izle</title>
+<meta name="description" content="Party: iki kişi Netflix'i kendi telefonunda, aynı anda izlesin.">
+<meta name="theme-color" content="#0E0B16">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg:#0E0B16; --card:#1A1526; --field:#2A2238; --muted:#9A90AE; --accent:#8B5CF6; --pink:#FF2D55; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: #fff; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         min-height: 100vh; display: flex; justify-content: center; padding: 48px 20px; }
+  body::before { content: ""; position: fixed; inset: -20% -20% auto auto; width: 70vmax; height: 70vmax; z-index: -1;
+         background: radial-gradient(circle, rgba(139,92,246,.22), transparent 60%); pointer-events: none; }
+  main { width: 100%; max-width: 440px; }
+  .logo { width: 72px; height: 72px; border-radius: 20px; display: block; }
+  h1 { font-size: 40px; letter-spacing: -.02em; margin-top: 20px; }
+  .lead { color: var(--muted); font-size: 17px; margin-top: 4px; }
+  .dl { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 28px; height: 56px;
+        border-radius: 16px; color: #fff; text-decoration: none; font-weight: 700; font-size: 17px;
+        background: linear-gradient(90deg, var(--pink), var(--accent)); transition: transform .15s; }
+  .dl:active { transform: scale(.98); }
+  .meta { color: var(--muted); font-size: 13px; text-align: center; margin-top: 10px; }
+  .card { background: var(--card); border-radius: 18px; padding: 20px; margin-top: 28px; }
+  .card h2 { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; }
+  ol { padding-left: 20px; }
+  li { margin: 8px 0; }
+  li::marker { color: var(--accent); font-weight: 700; }
+  .muted { color: var(--muted); font-size: 14px; }
+  code { background: var(--field); padding: 1px 6px; border-radius: 6px; font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/icon.svg" alt="">
+  <h1>Party</h1>
+  <p class="lead">Netflix'i birlikte, aynı anda izleyin. Herkes kendi telefonunda, kendi hesabıyla.</p>
+
+  <a class="dl" href="/Party.apk" download>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14"/></svg>
+    APK'yı indir
+  </a>
+  <p class="meta" id="meta">Android 8 ve üstü</p>
+
+  <div class="card">
+    <h2>Kurulum</h2>
+    <ol>
+      <li>İndirilen dosyaya dokun. "Bilinmeyen uygulamalar" uyarısı çıkarsa tarayıcına izin ver.</li>
+      <li>Party'yi aç, <b>İzni ver</b>'e bas ve listede Party'yi aç.</li>
+      <li>"Kısıtlı ayar" derse: <span class="muted">Ayarlar → Uygulamalar → Party → ⋮ → Kısıtlı ayarlara izin ver</span>, sonra tekrar dene.</li>
+      <li>Bildirim iznini ver.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Birlikte izle</h2>
+    <ol>
+      <li>Biriniz <b>Oda aç</b>'a bassın, 6 haneli kodu <b>Davet et</b> ile göndersin.</li>
+      <li>Diğeri kodu yazıp <b>Katıl</b>'a bassın.</li>
+      <li>İkiniz de Netflix'te aynı bölümü açın. Biri oynatınca, duraklatınca ya da sarınca diğerinde de olur.</li>
+    </ol>
+    <p class="muted" style="margin-top:12px">Party yalnızca oynat/duraklat/sar komutlarını eşitler. Görüntü paylaşılmaz, Netflix şifren uygulamaya girilmez.</p>
+  </div>
+</main>
+<script>
+fetch("/version.json").then(r => r.ok ? r.json() : null).then(v => {
+  if (v) document.getElementById("meta").textContent = "Sürüm " + v.version + " · " + v.sizeMb + " MB · Android 8 ve üstü";
+}).catch(() => {});
+</script>
+</body>
+</html>
