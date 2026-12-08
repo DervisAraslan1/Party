@@ -13,11 +13,13 @@ const ROOM_RE = /^[A-Z0-9]{4,8}$/;
 /** @type {Map<string, {clients: Map<string, any>, host: string|null}>} */
 const rooms = new Map();
 
-// İndirme sayfası: public/ altındaki birkaç dosya (index.html, icon.svg, Party.apk, version.json)
+// İndirme sayfası: public/ altındaki birkaç dosya (index.html, simgeler, Party.apk, version.json)
 const PUBLIC_DIR = process.env.PUBLIC_DIR || path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, "$1")), "public");
 const STATIC = {
   "/": ["index.html", "text/html; charset=utf-8", "no-cache"],
-  "/icon.svg": ["icon.svg", "image/svg+xml", "public, max-age=86400"],
+  "/icon.png": ["icon.png", "image/png", "public, max-age=3600"],
+  "/icon-192.png": ["icon-192.png", "image/png", "public, max-age=3600"],
+  "/favicon.png": ["favicon.png", "image/png", "public, max-age=3600"],
   "/version.json": ["version.json", "application/json", "no-cache"],
   "/Party.apk": ["Party.apk", "application/vnd.android.package-archive", "no-cache"],
 };

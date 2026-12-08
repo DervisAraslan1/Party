@@ -6,7 +6,9 @@
 <title>Party · Netflix'i birlikte izle</title>
 <meta name="description" content="Party: iki kişi Netflix'i kendi telefonunda, aynı anda izlesin.">
 <meta name="theme-color" content="#0E0B16">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta property="og:image" content="https://party.voidsoft.com.tr/icon.png">
 <style>
   :root { --bg:#0E0B16; --card:#1A1526; --field:#2A2238; --muted:#9A90AE; --accent:#8B5CF6; --pink:#FF2D55; }
   * { box-sizing: border-box; margin: 0; }
@@ -15,7 +17,7 @@
   body::before { content: ""; position: fixed; inset: -20% -20% auto auto; width: 70vmax; height: 70vmax; z-index: -1;
          background: radial-gradient(circle, rgba(139,92,246,.22), transparent 60%); pointer-events: none; }
   main { width: 100%; max-width: 440px; }
-  .logo { width: 72px; height: 72px; border-radius: 20px; display: block; }
+  .logo { width: 96px; height: 96px; display: block; filter: drop-shadow(0 8px 24px rgba(0,0,0,.45)); }
   h1 { font-size: 40px; letter-spacing: -.02em; margin-top: 20px; }
   .lead { color: var(--muted); font-size: 17px; margin-top: 4px; }
   .dl { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 28px; height: 56px;
@@ -34,7 +36,7 @@
 </head>
 <body>
 <main>
-  <img class="logo" src="/icon.svg" alt="">
+  <img class="logo" src="/icon.png" alt="">
   <h1>Party</h1>
   <p class="lead">Netflix'i birlikte, aynı anda izleyin. Herkes kendi telefonunda, kendi hesabıyla.</p>
 

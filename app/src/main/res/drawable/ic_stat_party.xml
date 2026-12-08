@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Bildirim simgesi: ekran + oynat + önünde iki kişi (uygulama simgesinin sade beyaz hâli) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="1.8"
-        android:pathData="M4,6 h12 a2,2 0 0 1 2,2 v7 a2,2 0 0 1 -2,2 h-12 a2,2 0 0 1 -2,-2 v-7 a2,2 0 0 1 2,-2 z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M8.5,9 L13,11.5 L8.5,14 Z" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="1.8"
-        android:pathData="M21,10 v7 a2,2 0 0 1 -2,2 h-11" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="1.7"
+        android:pathData="M4.5,3.5 h15 a2,2 0 0 1 2,2 v8 a2,2 0 0 1 -2,2 h-15 a2,2 0 0 1 -2,-2 v-8 a2,2 0 0 1 2,-2 z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M10.3,6.6 L14.6,9.5 L10.3,12.4 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M8,13.2 a2.4,2.4 0 1 1 0.01,0 z M3.6,21.5 c0,-3 2,-5 4.4,-5 s4.4,2 4.4,5 z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M16,13.2 a2.4,2.4 0 1 1 0.01,0 z M11.6,21.5 c0,-3 2,-5 4.4,-5 s4.4,2 4.4,5 z" />
 </vector>
