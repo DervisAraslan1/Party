@@ -5,3 +5,4 @@ local.properties
 dist/
 *.jks
 key.properties
+node_modules/

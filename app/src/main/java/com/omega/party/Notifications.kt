@@ -1,0 +1,85 @@
+package com.omega.party
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+
+object Notifications {
+    const val CH_SERVICE = "party_service"
+    const val CH_EVENTS = "party_events"
+    const val ID_SERVICE = 1
+    private const val ID_EPISODE = 2
+    private const val ID_CHAT = 3
+
+    /** Uygulama ekranı önde mi (önde ise sohbet bildirimi gösterilmez). */
+    @Volatile var appVisible = false
+
+    private var lastEpisodeNotice = ""
+    private var lastEpisodeAt = 0L
+
+    fun ensureChannels(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH_SERVICE, "Oda bağlantısı", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH_EVENTS, "Sohbet ve bölüm", NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    private fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(
+        ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun openNetflix(ctx: Context): PendingIntent {
+        val i = ctx.packageManager.getLaunchIntentForPackage(NetflixController.NETFLIX_PKG)
+            ?: Intent(ctx, MainActivity::class.java)
+        return PendingIntent.getActivity(ctx, 1, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    fun service(ctx: Context, text: String): Notification {
+        val leave = PendingIntent.getService(
+            ctx, 2, Intent(ctx, PartyService::class.java).setAction(PartyService.ACTION_LEAVE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return Notification.Builder(ctx, CH_SERVICE)
+            .setSmallIcon(R.drawable.ic_stat_party)
+            .setContentTitle("Party · Oda ${PartyState.room ?: ""}")
+            .setContentText(text)
+            .setOngoing(true)
+            .setContentIntent(openApp(ctx))
+            .addAction(Notification.Action.Builder(null, "Ayrıl", leave).build())
+            .build()
+    }
+
+    fun episode(ctx: Context, who: String, label: String) {
+        val key = "$who|$label"
+        val now = System.currentTimeMillis()
+        if (key == lastEpisodeNotice && now - lastEpisodeAt < 60_000) return
+        lastEpisodeNotice = key; lastEpisodeAt = now
+        notify(ctx, ID_EPISODE, Notification.Builder(ctx, CH_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_party)
+            .setContentTitle("$who başka bölüme geçti")
+            .setContentText("$label — sen de geç")
+            .setAutoCancel(true)
+            .setContentIntent(openNetflix(ctx))
+            .build())
+    }
+
+    fun chat(ctx: Context, who: String, text: String) {
+        if (appVisible) return
+        notify(ctx, ID_CHAT, Notification.Builder(ctx, CH_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_party)
+            .setContentTitle(who)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(openApp(ctx))
+            .build())
+    }
+
+    fun cancelChat(ctx: Context) = ctx.getSystemService(NotificationManager::class.java).cancel(ID_CHAT)
+
+    private fun notify(ctx: Context, id: Int, n: Notification) {
+        try { ctx.getSystemService(NotificationManager::class.java).notify(id, n) } catch (_: SecurityException) {}
+    }
+}
