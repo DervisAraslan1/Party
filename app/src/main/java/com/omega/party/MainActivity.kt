@@ -4,6 +4,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.content.SharedPreferences
+import android.provider.Settings
+import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import android.graphics.Color
 import android.media.MediaDrm
 import android.os.Build
@@ -44,7 +50,11 @@ class MainActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var web: WebView
+    private lateinit var panel: LinearLayout
     private lateinit var diagScroll: ScrollView
+    private lateinit var prefs: SharedPreferences
+    private lateinit var profile: UaProfile
+    private lateinit var probe: NetflixAppProbe
     private lateinit var diagText: TextView
 
     private var customView: View? = null
@@ -57,6 +67,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        prefs = getSharedPreferences("party", MODE_PRIVATE)
+        profile = PROFILES.firstOrNull { it.id == prefs.getString("ua", null) } ?: PROFILES[0]
+        probe = NetflixAppProbe(this, ::log)
+
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         web = WebView(this)
         root.addView(web, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -65,6 +79,7 @@ class MainActivity : Activity() {
         hideSystemBars()
 
         logDeviceInfo()
+        log("Kimlik: ${profile.name}")
         setupWebView()
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
@@ -80,7 +95,7 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         s.databaseEnabled = true
         s.mediaPlaybackRequiresUserGesture = false
-        s.userAgentString = DESKTOP_UA
+        if (profile.ua != null) s.userAgentString = profile.ua
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
         s.builtInZoomControls = true
@@ -92,7 +107,7 @@ class MainActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
         // Client Hints (Sec-CH-UA) normalde "Android WebView" der: masaüstü Chrome gibi görünsün
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+        if (profile.chPlatform != null && WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
             try {
                 val brands = listOf(
                     brand("Google Chrome", "131", CHROME_FULL),
@@ -102,28 +117,26 @@ class MainActivity : Activity() {
                 val meta = UserAgentMetadata.Builder()
                     .setBrandVersionList(brands)
                     .setFullVersion(CHROME_FULL)
-                    .setPlatform("Windows")
-                    .setPlatformVersion("15.0.0")
-                    .setArchitecture("x86")
+                    .setPlatform(profile.chPlatform)
+                    .setPlatformVersion(profile.chPlatformVersion)
+                    .setArchitecture(if (profile.chPlatform == "Android") "" else "x86")
                     .setModel("")
-                    .setMobile(false)
+                    .setMobile(profile.mobile)
                     .setBitness(64)
                     .build()
                 WebSettingsCompat.setUserAgentMetadata(s, meta)
-                log("UA metadata: masaüstü Chrome")
+                log("UA metadata: ${profile.chPlatform}")
             } catch (t: Throwable) {
                 log("UA metadata ayarlanamadı: ${t.message}")
             }
-        } else {
-            log("UA metadata desteklenmiyor (WebView eski)")
         }
 
         // navigator.platform UA ile tutarlı olsun (Linux armv8l yerine Win32)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        if (profile.navPlatform != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             try {
                 WebViewCompat.addDocumentStartJavaScript(
                     web,
-                    "try{Object.defineProperty(Navigator.prototype,'platform',{get:function(){return 'Win32'}})}catch(e){}",
+                    "try{Object.defineProperty(Navigator.prototype,'platform',{get:function(){return '${profile.navPlatform}'}})}catch(e){}",
                     setOf("https://*.netflix.com", "https://netflix.com"),
                 )
             } catch (t: Throwable) {
@@ -142,6 +155,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                CookieManager.getInstance().flush()
                 view.evaluateJavascript(PROBE_JS, null)
             }
 
@@ -229,13 +243,33 @@ class MainActivity : Activity() {
             setPadding((12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt(), (12 * dp).toInt())
             typeface = android.graphics.Typeface.MONOSPACE
         }
-        diagScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.argb(220, 10, 10, 18))
+        diagScroll = ScrollView(this).apply { addView(diagText) }
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun button(label: String, onClick: (Button) -> Unit) = Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 12f
+            setOnClickListener { onClick(this) }
+            buttons.addView(this)
+        }
+        button("Kimlik: ${profile.name} ▸") { switchProfile() }
+        button("Netflix uyg. izni") { openListenerSettings() }
+        button("Netflix uyg. oto test") { if (ensureProbe()) probe.autoTest() }
+        button("Durum") { if (ensureProbe()) log("Netflix: " + probe.status()) }
+        button("Duraklat") { if (ensureProbe()) probe.pause() }
+        button("Oynat") { if (ensureProbe()) probe.play() }
+        button("+30 sn") { if (ensureProbe()) probe.seekBy(30_000) }
+        button("Netflix'i aç") { openNetflixApp() }
+        button("Kopyala") { copyLog() }
+        panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.argb(225, 10, 10, 18))
             visibility = View.GONE
-            addView(diagText)
+            addView(HorizontalScrollView(this@MainActivity).apply { addView(buttons) })
+            addView(diagScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
         }
         root.addView(
-            diagScroll,
+            panel,
             FrameLayout.LayoutParams(MATCH, (resources.displayMetrics.heightPixels * 0.6).toInt(), Gravity.BOTTOM),
         )
 
@@ -250,21 +284,53 @@ class MainActivity : Activity() {
                 setColor(Color.argb(160, 124, 58, 237))
             }
             setOnClickListener {
-                diagScroll.visibility = if (diagScroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-                alpha = if (diagScroll.visibility == View.VISIBLE) 0.9f else 0.35f
+                panel.visibility = if (panel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                alpha = if (panel.visibility == View.VISIBLE) 0.9f else 0.35f
                 diagScroll.post { diagScroll.fullScroll(View.FOCUS_DOWN) }
             }
-            setOnLongClickListener {
-                val cm = getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(ClipData.newPlainText("Party tanı", logLines.joinToString("\n")))
-                Toast.makeText(this@MainActivity, "Tanı kaydı kopyalandı", Toast.LENGTH_SHORT).show()
-                true
-            }
+            setOnLongClickListener { copyLog(); true }
         }
         val size = (28 * dp).toInt()
         root.addView(btn, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.START).apply {
             leftMargin = (6 * dp).toInt(); topMargin = (6 * dp).toInt()
         })
+    }
+
+    private fun copyLog() {
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("Party tanı", logLines.joinToString("\n")))
+        Toast.makeText(this, "Tanı kaydı kopyalandı", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun switchProfile() {
+        val next = PROFILES[(PROFILES.indexOf(profile) + 1) % PROFILES.size]
+        prefs.edit().putString("ua", next.id).commit()
+        CookieManager.getInstance().flush()
+        recreate()
+    }
+
+    private fun ensureProbe(): Boolean {
+        if (!probe.hasAccess()) {
+            log("Önce 'Netflix uyg. izni' → Party'ye bildirim erişimi ver")
+            return false
+        }
+        probe.start()
+        return true
+    }
+
+    private fun openListenerSettings() {
+        if (probe.hasAccess()) { log("Bildirim erişimi zaten var"); probe.start(); return }
+        log("Party'yi aç. 'Kısıtlı ayar' derse: Ayarlar → Uygulamalar → Party → ⋮ → Kısıtlı ayarlara izin ver")
+        try {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (t: Throwable) {
+            log("Ayar açılamadı: ${t.message}")
+        }
+    }
+
+    private fun openNetflixApp() {
+        val i = packageManager.getLaunchIntentForPackage(NetflixAppProbe.NETFLIX_PKG)
+        if (i == null) log("Netflix uygulaması kurulu değil") else startActivity(i)
     }
 
     private fun log(msg: String) {
@@ -275,7 +341,7 @@ class MainActivity : Activity() {
             while (logLines.size > 300) logLines.removeFirst()
             if (::diagText.isInitialized) {
                 diagText.text = logLines.joinToString("\n")
-                if (diagScroll.visibility == View.VISIBLE) diagScroll.post { diagScroll.fullScroll(View.FOCUS_DOWN) }
+                if (panel.visibility == View.VISIBLE) diagScroll.post { diagScroll.fullScroll(View.FOCUS_DOWN) }
             }
         }
     }
@@ -312,6 +378,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        if (probe.hasAccess()) probe.start()
     }
 
     override fun onPause() {
@@ -321,6 +388,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        probe.stop()
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
         super.onDestroy()
@@ -329,7 +397,7 @@ class MainActivity : Activity() {
     @Deprecated("Activity tabanlı geri tuşu")
     override fun onBackPressed() {
         when {
-            diagScroll.visibility == View.VISIBLE -> diagScroll.visibility = View.GONE
+            panel.visibility == View.VISIBLE -> panel.visibility = View.GONE
             customView != null -> customCallback?.onCustomViewHidden()
             web.canGoBack() -> web.goBack()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
@@ -341,8 +409,18 @@ class MainActivity : Activity() {
         private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         private const val START_URL = "https://www.netflix.com/browse"
         private const val CHROME_FULL = "131.0.6778.86"
-        private const val DESKTOP_UA =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val UA_TAIL = "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0"
+
+        /** A yolu: Netflix'in hangi kimlikle oynatmaya izin verdiğini denemek için. */
+        private val PROFILES = listOf(
+            UaProfile("win", "Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) $UA_TAIL Safari/537.36", "Windows", "15.0.0", false, "Win32"),
+            UaProfile("mac", "Mac", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) $UA_TAIL Safari/537.36", "macOS", "14.6.0", false, "MacIntel"),
+            UaProfile("cros", "ChromeOS", "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) $UA_TAIL Safari/537.36", "Chrome OS", "14541.0.0", false, "Linux x86_64"),
+            UaProfile("linux", "Linux", "Mozilla/5.0 (X11; Linux x86_64) $UA_TAIL Safari/537.36", "Linux", "6.5.0", false, "Linux x86_64"),
+            UaProfile("andtab", "Android tablet Chrome", "Mozilla/5.0 (Linux; Android 10; K) $UA_TAIL Safari/537.36", "Android", "15.0.0", false, null),
+            UaProfile("andmob", "Android telefon Chrome", "Mozilla/5.0 (Linux; Android 10; K) $UA_TAIL Mobile Safari/537.36", "Android", "15.0.0", true, null),
+            UaProfile("wv", "WebView varsayılan", null, null, "", false, null),
+        )
         private val WIDEVINE_UUID: UUID = UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")
         private val NOTABLE = Regex("error|M7\\d|drm|widevine|eme|keysystem|playback", RegexOption.IGNORE_CASE)
 
@@ -373,3 +451,14 @@ class MainActivity : Activity() {
         """.trimIndent()
     }
 }
+
+/** WebView kimliği: UA dizesi + Client Hints + navigator.platform. null = dokunma. */
+data class UaProfile(
+    val id: String,
+    val name: String,
+    val ua: String?,
+    val chPlatform: String?,
+    val chPlatformVersion: String,
+    val mobile: Boolean,
+    val navPlatform: String?,
+)
