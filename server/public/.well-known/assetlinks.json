@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "com.omega.party",
+    "sha256_cert_fingerprints": ["F2:D6:B4:FA:31:94:C5:1B:47:85:38:DC:76:6C:AC:BC:D4:C9:ED:16:D1:68:AA:88:43:00:61:E1:67:FC:E9:FB"]
+  }
+}]

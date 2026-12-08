@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Netflix üstünde sohbet baloncuğu -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- Netflix uygulamasını açabilmek için (Android 11+ paket görünürlüğü) -->
     <queries>
@@ -25,6 +27,20 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Davet bağlantısı: party.voidsoft.com.tr/j/KOD (assetlinks.json ile doğrulanır, tarayıcıya uğramaz) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="party.voidsoft.com.tr" android:pathPrefix="/j/" />
+            </intent-filter>
+            <!-- Davet sayfasındaki "Party'de aç" düğmesi: party://join/KOD -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="party" android:host="join" />
             </intent-filter>
         </activity>
 

@@ -1,7 +1,13 @@
 package com.omega.party
 
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 
 enum class Conn { OFF, CONNECTING, CONNECTED }
 
@@ -17,6 +23,8 @@ object PartyState {
     var myId: String = ""
     var myName: String = ""
     var conn: Conn = Conn.OFF
+    /** Bu oturumda en az bir kez bağlandı mı (kopma ile ilk bağlanmayı ayırmak için). */
+    var wasConnected = false
     var hostId: String? = null
     var peers: List<Peer> = emptyList()
 
@@ -31,6 +39,8 @@ object PartyState {
     var rttMs: Long = -1
 
     val chat = ArrayDeque<ChatLine>()
+    /** Baloncuk paneli kapalıyken gelen mesaj sayısı. */
+    var unread = 0
 
     val isHost get() = hostId != null && hostId == myId
     val others get() = peers.filter { it.id != myId }
@@ -52,9 +62,33 @@ object PartyState {
         changed()
     }
 
+    fun connLabel(): String = when (conn) {
+        Conn.CONNECTED -> if (others.isEmpty()) "Bağlı · arkadaşını bekliyor" else "Bağlı · ${others.joinToString { it.name }}"
+        Conn.CONNECTING -> if (wasConnected) "Bağlantı koptu · yeniden bağlanıyor…" else "Bağlanıyor…"
+        Conn.OFF -> "Bağlı değil"
+    }
+
+    /** Sohbeti renkli metne çevirir: ad kalın ve renkli, mesaj beyaz. Ekran ve baloncuk ortak kullanır. */
+    fun renderChat(max: Int = 60): CharSequence {
+        if (chat.isEmpty()) return "Henüz mesaj yok"
+        val sb = SpannableStringBuilder()
+        chat.takeLast(max).forEachIndexed { i, l ->
+            if (i > 0) sb.append('\n')
+            val start = sb.length
+            sb.append(l.from).append("  ")
+            sb.setSpan(ForegroundColorSpan(if (l.mine) MINE else THEIRS), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(StyleSpan(Typeface.BOLD), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append(l.text)
+        }
+        return sb
+    }
+
+    private val MINE = Color.parseColor("#A78BFA")
+    private val THEIRS = Color.parseColor("#FF7A93")
+
     fun reset() {
-        room = null; conn = Conn.OFF; hostId = null; peers = emptyList()
-        syncLabel = "-"; rttMs = -1; chat.clear()
+        room = null; conn = Conn.OFF; wasConnected = false; hostId = null; peers = emptyList()
+        syncLabel = "-"; rttMs = -1; chat.clear(); unread = 0
         changed()
     }
 }

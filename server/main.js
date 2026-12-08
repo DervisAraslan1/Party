@@ -22,7 +22,22 @@ const STATIC = {
   "/favicon.png": ["favicon.png", "image/png", "public, max-age=3600"],
   "/version.json": ["version.json", "application/json", "no-cache"],
   "/Party.apk": ["Party.apk", "application/vnd.android.package-archive", "no-cache"],
+  "/.well-known/assetlinks.json": [".well-known/assetlinks.json", "application/json", "public, max-age=3600"],
 };
+
+// Davet bağlantısı: /j/KOD → uygulama yüklüyse Android doğrudan uygulamayı açar (App Links);
+// tarayıcıya düşerse bu sayfa "Party'de aç" ve indirme seçeneği sunar.
+function serveJoin(req, res) {
+  const m = /^\/j\/([A-Za-z0-9]{4,8})\/?$/.exec((req.url || "").split("?")[0]);
+  if (!m) return false;
+  let html;
+  try { html = fs.readFileSync(path.join(PUBLIC_DIR, "join.html"), "utf8"); } catch { return false; }
+  const code = m[1].toUpperCase(); // yalnızca harf/rakam: HTML'e güvenle girer
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache",
+                       "x-content-type-options": "nosniff" });
+  res.end(html.replaceAll("{{CODE}}", code));
+  return true;
+}
 
 function serveStatic(req, res) {
   const url = (req.url || "/").split("?")[0];
@@ -45,7 +60,7 @@ function serveStatic(req, res) {
 }
 
 const server = http.createServer((req, res) => {
-  if (serveStatic(req, res)) return;
+  if (serveStatic(req, res) || serveJoin(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size }));

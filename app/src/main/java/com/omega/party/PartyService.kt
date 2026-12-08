@@ -18,6 +18,7 @@ class PartyService : Service() {
     private var client: SyncClient? = null
     private var engine: SyncEngine? = null
     private var lastNoticeText = ""
+    private var bubble: BubbleOverlay? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -25,6 +26,7 @@ class PartyService : Service() {
         super.onCreate()
         Notifications.ensureChannels(this)
         current = this
+        bubble = BubbleOverlay(this, ::sendChat)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -54,6 +56,7 @@ class PartyService : Service() {
         stopSession()
         PartyState.room = room
         PartyState.myName = name
+        getSharedPreferences("party", MODE_PRIVATE).edit().putString("lastRoom", room).apply()
         PartyState.chat.clear()
         val e = SyncEngine(this)
         val c = SyncClient(room, PartyState.myId, name, ::onMessage)
@@ -68,6 +71,7 @@ class PartyService : Service() {
         when (m.optString("type")) {
             "joined" -> {
                 PartyState.conn = Conn.CONNECTED
+                PartyState.wasConnected = true
                 PartyState.hostId = m.optString("host")
                 PartyState.peers = peers(m.optJSONArray("peers"))
                 PartyState.changed()
@@ -99,7 +103,8 @@ class PartyService : Service() {
                 if (text.isBlank()) return
                 val who = m.optString("name", "?")
                 PartyState.addChat(ChatLine(who, text, mine = false))
-                Notifications.chat(this, who, text)
+                // baloncuk görünüyorsa önizlemeyi o gösterir; sistem bildirimi gereksiz
+                if (bubble?.showing != true) Notifications.chat(this, who, text)
             }
             else -> engine?.onRemote(m)
         }
@@ -118,14 +123,10 @@ class PartyService : Service() {
     }
 
     private val stateListener: () -> Unit = {
-        val others = PartyState.others
+        bubble?.update(PartyState.room != null && bubbleEnabled(this) && !Notifications.appVisible)
         val text = buildString {
-            append(when (PartyState.conn) {
-                Conn.CONNECTED -> if (others.isEmpty()) "Bağlı · arkadaşını bekliyor" else "Bağlı · ${others.joinToString { it.name }}"
-                Conn.CONNECTING -> "Bağlanıyor…"
-                Conn.OFF -> "Bağlı değil"
-            })
-            if (PartyState.netflixFound) append(" · ${PartyState.netflixLabel.substringBefore(" ·")}")
+            append(PartyState.connLabel())
+            if (PartyState.netflixFound && PartyState.conn == Conn.CONNECTED) append(" · ${PartyState.netflixLabel.substringBefore(" ·")}")
         }
         if (text != lastNoticeText) {
             lastNoticeText = text
@@ -138,6 +139,7 @@ class PartyService : Service() {
 
     private fun stopSession() {
         PartyState.removeListener(stateListener)
+        bubble?.removeAll()
         client?.stop(); client = null
         engine?.stop(); engine = null
     }
@@ -162,6 +164,9 @@ class PartyService : Service() {
         const val EXTRA_NAME = "name"
 
         @Volatile var current: PartyService? = null
+
+        fun bubbleEnabled(ctx: Context) =
+            ctx.getSharedPreferences("party", Context.MODE_PRIVATE).getBoolean("bubble", true)
 
         fun join(ctx: Context, room: String, name: String) {
             ctx.startForegroundService(Intent(ctx, PartyService::class.java)

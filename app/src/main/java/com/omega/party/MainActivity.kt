@@ -2,12 +2,14 @@ package com.omega.party
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -28,11 +30,13 @@ import java.util.UUID
 /**
  * Tek ekran: kurulum adımları → oda aç / katıl → oda durumu + sohbet.
  * Video Netflix uygulamasında oynar; bu ekran sadece kontrol paneli.
+ * Geniş ekranda (tablet, yatay) oda bilgisi solda, sohbet sağda.
  */
 class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
     private val dp by lazy { resources.displayMetrics.density }
+    private val wide by lazy { resources.configuration.screenWidthDp >= 640 }
 
     // Kurulum
     private lateinit var setupCard: LinearLayout
@@ -40,12 +44,15 @@ class MainActivity : Activity() {
     private lateinit var accessBtn: Button
     private lateinit var notifRow: TextView
     private lateinit var notifBtn: Button
+    private lateinit var overlayRow: TextView
+    private lateinit var overlayBtn: Button
     private lateinit var netflixRow: TextView
 
     // Lobi
     private lateinit var lobbyCard: LinearLayout
     private lateinit var nameInput: EditText
     private lateinit var codeInput: EditText
+    private lateinit var lastRoomBtn: Button
 
     // Oda
     private lateinit var roomCard: LinearLayout
@@ -55,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var netflixText: TextView
     private lateinit var episodeText: TextView
     private lateinit var syncText: TextView
+    private lateinit var bubbleBtn: Button
 
     // Sohbet
     private lateinit var chatCard: LinearLayout
@@ -74,8 +82,17 @@ class MainActivity : Activity() {
         }
         window.statusBarColor = BG
         window.navigationBarColor = BG
-        setContentView(buildUi())
-        handleIntent(intent)
+        val ui = buildUi()
+        // Android 15+ uygulamayı kenardan kenara çizer: durum çubuğu, gezinme çubuğu ve klavye kadar boşluk bırak
+        if (Build.VERSION.SDK_INT >= 30) {
+            ui.setOnApplyWindowInsetsListener { v, insets ->
+                val b = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+                insets
+            }
+        } else ui.fitsSystemWindows = true
+        setContentView(ui)
+        if (savedInstanceState == null) handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -83,23 +100,47 @@ class MainActivity : Activity() {
         handleIntent(intent)
     }
 
-    /** party.voidsoft.com.tr/j/KOD bağlantısı (2. adımda) ya da paylaşılan kod. */
+    /** Davet bağlantısı: https://party.voidsoft.com.tr/j/KOD ya da party://join/KOD */
     private fun handleIntent(i: Intent?) {
         val code = i?.data?.lastPathSegment?.uppercase()?.takeIf { CODE_RE.matches(it) } ?: return
-        if (PartyState.room == null) codeInput.setText(code)
+        i.data = null
+        val current = PartyState.room
+        when {
+            current == code -> toast("Zaten bu odadasın")
+            current != null -> AlertDialog.Builder(this)
+                .setTitle("$code odasına geçilsin mi?")
+                .setMessage("Şu an $current odasındasın.")
+                .setPositiveButton("Geç") { _, _ -> joinCode(code) }
+                .setNegativeButton("Vazgeç", null)
+                .show()
+            else -> joinCode(code)
+        }
+    }
+
+    /** Ad ve izin hazırsa doğrudan katılır; değilse kodu doldurup eksik adımı gösterir. */
+    private fun joinCode(code: String) {
+        codeInput.setText(code)
+        val name = nameInput.text.toString().trim()
+        if (name.isEmpty()) { toast("Adını yaz, sonra Katıl'a bas"); nameInput.requestFocus(); return }
+        if (!NetflixController.hasAccess(this)) { toast("Önce kurulumdaki 1. adımı tamamla, sonra Katıl'a bas"); return }
+        PartyService.join(this, code, name)
+        render()
     }
 
     override fun onResume() {
         super.onResume()
         Notifications.appVisible = true
         Notifications.cancelChat(this)
+        PartyState.unread = 0
         PartyState.addListener(render)
+        PartyState.changed()   // servis baloncuğu gizlesin
         render()
     }
 
     override fun onPause() {
         Notifications.appVisible = false
         PartyState.removeListener(render)
+        PartyState.changed()   // servis baloncuğu göstersin
         super.onPause()
     }
 
@@ -125,10 +166,9 @@ class MainActivity : Activity() {
         render()
     }
 
-    private fun joinRoom() {
+    private fun joinRoom(code: String = codeInput.text.toString().trim().uppercase()) {
         val name = myName() ?: return
         if (!ready()) return
-        val code = codeInput.text.toString().trim().uppercase()
         if (!CODE_RE.matches(code)) { toast("Kod 6 harf/rakam olmalı"); return }
         PartyService.join(this, code, name)
         render()
@@ -136,7 +176,7 @@ class MainActivity : Activity() {
 
     private fun invite() {
         val code = PartyState.room ?: return
-        val text = "Party'de birlikte izleyelim 🍿\nOda kodu: $code\n(Party'yi aç → Katıl → kodu yaz)"
+        val text = "Party'de birlikte izleyelim 🍿\nhttps://party.voidsoft.com.tr/j/$code\n(Oda kodu: $code)"
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, text), "Davet gönder"))
     }
@@ -149,6 +189,19 @@ class MainActivity : Activity() {
     private fun openAccessSettings() {
         toast("Listede Party'yi aç")
         try { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Throwable) {}
+    }
+
+    private fun openOverlaySettings() {
+        toast("Party'ye izin ver")
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: Throwable) {}
+    }
+
+    private fun toggleBubble() {
+        if (!Settings.canDrawOverlays(this)) { openOverlaySettings(); return }
+        prefs.edit().putBoolean("bubble", !PartyService.bubbleEnabled(this)).apply()
+        render()
     }
 
     private fun sendChat() {
@@ -167,25 +220,34 @@ class MainActivity : Activity() {
         val access = NetflixController.hasAccess(this)
         val notif = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val overlay = Settings.canDrawOverlays(this)
         val netflixInstalled = packageManager.getLaunchIntentForPackage(NetflixController.NETFLIX_PKG) != null
 
         accessRow.text = (if (access) "✓ " else "1. ") + "Netflix'i okuma izni (bildirim erişimi)"
         accessBtn.visibility = if (access) View.GONE else View.VISIBLE
         notifRow.text = (if (notif) "✓ " else "2. ") + "Bildirim izni (sohbet ve bölüm uyarıları)"
         notifBtn.visibility = if (notif) View.GONE else View.VISIBLE
+        overlayRow.text = (if (overlay) "✓ " else "3. ") + "Netflix üstünde sohbet baloncuğu (isteğe bağlı)"
+        overlayBtn.visibility = if (overlay) View.GONE else View.VISIBLE
         netflixRow.text = if (netflixInstalled) "✓ Netflix uygulaması kurulu" else "✗ Netflix uygulaması kurulu değil"
-        setupCard.visibility = if (access && notif && netflixInstalled) View.GONE else View.VISIBLE
+        setupCard.visibility = if (access && notif && overlay && netflixInstalled) View.GONE else View.VISIBLE
 
         val inRoom = PartyState.room != null
         lobbyCard.visibility = if (inRoom) View.GONE else View.VISIBLE
         roomCard.visibility = if (inRoom) View.VISIBLE else View.GONE
         chatCard.visibility = if (inRoom) View.VISIBLE else View.GONE
-        if (!inRoom) return@render
+
+        if (!inRoom) {
+            val last = prefs.getString("lastRoom", null)
+            lastRoomBtn.visibility = if (last != null) View.VISIBLE else View.GONE
+            lastRoomBtn.text = "Son odaya dön · $last"
+            return@render
+        }
 
         roomCode.text = PartyState.room
         connText.text = when (PartyState.conn) {
             Conn.CONNECTED -> "● Bağlı" + if (PartyState.rttMs >= 0) "  ·  ${PartyState.rttMs} ms" else ""
-            Conn.CONNECTING -> "○ Bağlanıyor…"
+            Conn.CONNECTING -> if (PartyState.wasConnected) "○ Bağlantı koptu · yeniden bağlanıyor…" else "○ Bağlanıyor…"
             Conn.OFF -> "○ Bağlı değil"
         }
         connText.setTextColor(if (PartyState.conn == Conn.CONNECTED) GREEN else AMBER)
@@ -197,28 +259,32 @@ class MainActivity : Activity() {
         episodeText.text = PartyState.episodeLabel ?: ""
         episodeText.visibility = if (PartyState.episodeLabel == null) View.GONE else View.VISIBLE
         syncText.text = PartyState.syncLabel
+        bubbleBtn.text = when {
+            !overlay -> "Sohbet baloncuğu: izin gerekli"
+            PartyService.bubbleEnabled(this) -> "Sohbet baloncuğu: açık"
+            else -> "Sohbet baloncuğu: kapalı"
+        }
 
         if (renderedChat != PartyState.chat.size || PartyState.chat.isEmpty()) {
             renderedChat = PartyState.chat.size
-            chatLog.text = if (PartyState.chat.isEmpty()) "Henüz mesaj yok"
-            else PartyState.chat.takeLast(60).joinToString("\n") { "${it.from}: ${it.text}" }
+            chatLog.text = PartyState.renderChat()
             chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
         }
     }
 
     private fun buildUi(): View {
-        val col = LinearLayout(this).apply {
+        val left = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(px(20), px(28), px(20), px(28))
+            setPadding(px(20), px(28), px(if (wide) 10 else 20), px(28))
         }
 
-        col.addView(TextView(this).apply {
+        left.addView(TextView(this).apply {
             text = "Party"
             textSize = 34f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
         })
-        col.addView(TextView(this).apply {
+        left.addView(TextView(this).apply {
             text = "Netflix'i birlikte, aynı anda izleyin"
             textSize = 15f
             setTextColor(MUTED)
@@ -226,7 +292,7 @@ class MainActivity : Activity() {
         })
 
         // Kurulum
-        setupCard = card(col, "Kurulum")
+        setupCard = card(left, "Kurulum")
         accessRow = row(setupCard, "")
         accessBtn = button(setupCard, "İzni ver", primary = false) { openAccessSettings() }
         hint(setupCard, "Ayarlarda Party'yi aç. \"Kısıtlı ayar\" uyarısı çıkarsa: Ayarlar → Uygulamalar → Party → " +
@@ -236,10 +302,12 @@ class MainActivity : Activity() {
         notifBtn = button(setupCard, "Bildirime izin ver", primary = false) {
             if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+        overlayRow = row(setupCard, "")
+        overlayBtn = button(setupCard, "Baloncuğa izin ver", primary = false) { openOverlaySettings() }
         netflixRow = row(setupCard, "")
 
         // Lobi
-        lobbyCard = card(col, "Oda")
+        lobbyCard = card(left, "Oda")
         nameInput = input(lobbyCard, "Adın", prefs.getString("name", "") ?: "")
         nameInput.filters = arrayOf(InputFilter.LengthFilter(24))
         button(lobbyCard, "Oda aç", primary = true) { createRoom() }
@@ -252,9 +320,12 @@ class MainActivity : Activity() {
         codeInput.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         codeInput.filters = arrayOf(InputFilter.LengthFilter(6), InputFilter.AllCaps())
         button(lobbyCard, "Katıl", primary = false) { joinRoom() }
+        lastRoomBtn = button(lobbyCard, "", primary = false) {
+            prefs.getString("lastRoom", null)?.let { joinRoom(it) }
+        }
 
         // Oda
-        roomCard = card(col, "Oda kodu")
+        roomCard = card(left, "Oda kodu")
         roomCode = TextView(this).apply {
             textSize = 38f; typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE)
             letterSpacing = 0.15f; setTextIsSelectable(true)
@@ -269,14 +340,20 @@ class MainActivity : Activity() {
         roomCard.addView(actions, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = px(10) })
         button(actions, "Netflix'i aç", primary = true, weight = 1f) { openNetflix() }
         button(actions, "Davet et", primary = false, weight = 1f) { invite() }
+        bubbleBtn = button(roomCard, "", primary = false) { toggleBubble() }
         button(roomCard, "Odadan ayrıl", primary = false) { PartyService.leave(this) }
-        hint(roomCard, "Netflix'te aynı bölümü açın. Biriniz oynatınca, duraklatınca ya da sarınca diğerinde de olur.")
+        hint(roomCard, "Netflix'te aynı bölümü açın. Biriniz oynatınca, duraklatınca ya da sarınca diğerinde de olur. " +
+            "Netflix açıkken sohbet ekranın kenarındaki baloncukta.")
 
         // Sohbet
-        chatCard = card(col, "Sohbet")
+        val right = if (wide) LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(10), px(28), px(20), px(28))
+        } else left
+        chatCard = card(right, "Sohbet", fill = wide)
         chatLog = TextView(this).apply { setTextColor(Color.WHITE); textSize = 15f; setLineSpacing(0f, 1.2f) }
         chatScroll = ScrollView(this).apply { addView(chatLog) }
-        chatCard.addView(chatScroll, LinearLayout.LayoutParams(MATCH, px(180)))
+        chatCard.addView(chatScroll, if (wide) LinearLayout.LayoutParams(MATCH, 0, 1f) else LinearLayout.LayoutParams(MATCH, px(180)))
         val chatRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         chatCard.addView(chatRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = px(8) })
         chatInput = input(chatRow, "Mesaj yaz", "", weight = 1f).apply {
@@ -286,16 +363,20 @@ class MainActivity : Activity() {
         }
         button(chatRow, "Gönder", primary = true) { sendChat() }
 
-        return ScrollView(this).apply {
+        val leftScroll = ScrollView(this).apply { isFillViewport = true; addView(left) }
+        if (!wide) return leftScroll.apply { setBackgroundColor(BG) }
+
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(BG)
-            isFillViewport = true
-            addView(col)
+            addView(leftScroll, LinearLayout.LayoutParams(0, MATCH, 1f))
+            addView(right, LinearLayout.LayoutParams(0, MATCH, 1f))
         }
     }
 
     // --- Görünüm yardımcıları -----------------------------------------------------------
 
-    private fun card(parent: LinearLayout, title: String): LinearLayout {
+    private fun card(parent: LinearLayout, title: String, fill: Boolean = false): LinearLayout {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(18), px(16), px(18), px(18))
@@ -306,7 +387,8 @@ class MainActivity : Activity() {
             setTextColor(ACCENT); typeface = Typeface.DEFAULT_BOLD
             setPadding(0, 0, 0, px(10))
         })
-        parent.addView(c, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = px(14) })
+        val lp = if (fill) LinearLayout.LayoutParams(MATCH, 0, 1f) else LinearLayout.LayoutParams(MATCH, WRAP)
+        parent.addView(c, lp.apply { bottomMargin = px(14) })
         return c
     }
 
