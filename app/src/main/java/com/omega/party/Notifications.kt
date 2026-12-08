@@ -13,6 +13,7 @@ object Notifications {
     const val ID_SERVICE = 1
     private const val ID_EPISODE = 2
     private const val ID_CHAT = 3
+    private const val ID_SHARE = 4
 
     /** Uygulama ekranı önde mi (önde ise sohbet bildirimi gösterilmez). */
     @Volatile var appVisible = false
@@ -74,6 +75,19 @@ object Notifications {
             .setContentText(text)
             .setAutoCancel(true)
             .setContentIntent(openApp(ctx))
+            .build())
+    }
+
+    fun shared(ctx: Context, who: String, title: String, episode: String?, url: String) {
+        val open = PendingIntent.getActivity(ctx, 3, NetflixController.openIntent(ctx, url),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        notify(ctx, ID_SHARE, Notification.Builder(ctx, CH_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_party)
+            .setContentTitle("$who bunu açtı: $title")
+            .setContentText(episode?.let { "$it · dokun, Netflix'te aç" } ?: "Dokun, Netflix'te aç")
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Netflix'te aç", open).build())
             .build())
     }
 

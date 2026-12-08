@@ -52,6 +52,7 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
     private var panelScroll: ScrollView? = null
     private var panelStatus: TextView? = null
     private var panelInput: EditText? = null
+    private var panelShare: TextView? = null
 
     private var preview: TextView? = null
     private var lastChatSize = 0
@@ -201,6 +202,25 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
         })
         root.addView(header)
 
+        // karşı taraf Netflix'ten bir dizi paylaştıysa: tek dokunuşla Netflix'te aç
+        panelShare = TextView(ctx).apply {
+            textSize = 14f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+            setPadding(px(12), px(10), px(12), px(10))
+            background = GradientDrawable().apply {
+                cornerRadius = px(12).toFloat()
+                colors = intArrayOf(Color.parseColor("#FF2D55"), Color.parseColor("#8B5CF6"))
+                orientation = GradientDrawable.Orientation.LEFT_RIGHT
+            }
+            visibility = View.GONE
+            setOnClickListener {
+                val s = PartyState.shared ?: return@setOnClickListener
+                closePanel()
+                try { ctx.startActivity(NetflixController.openIntent(ctx, s.url)) } catch (_: Throwable) {}
+            }
+        }
+        root.addView(panelShare, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = px(8) })
+
         panelChat = TextView(ctx).apply { textSize = 14.5f; setTextColor(Color.WHITE); setLineSpacing(0f, 1.15f) }
         panelScroll = ScrollView(ctx).apply { addView(panelChat) }
         root.addView(panelScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(if (landscape) 120 else 200))
@@ -249,7 +269,7 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
         val p = panel ?: return
         panelInput?.let { ctx.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
         safeRemove(p)
-        panel = null; panelChat = null; panelScroll = null; panelStatus = null; panelInput = null
+        panel = null; panelChat = null; panelScroll = null; panelStatus = null; panelInput = null; panelShare = null
     }
 
     private fun submit() {
@@ -281,6 +301,11 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
             it.text = if (PartyState.unread > 9) "9+" else PartyState.unread.toString()
         }
         panelStatus?.text = "${PartyState.connLabel()}\n${PartyState.syncLabel}"
+        panelShare?.let { b ->
+            val s = PartyState.shared
+            b.visibility = if (s == null) View.GONE else View.VISIBLE
+            if (s != null) b.text = "▶  ${s.from}: ${s.title}" + (s.episode?.let { " · $it" } ?: "") + "  —  Netflix'te aç"
+        }
         panelChat?.let { c ->
             val text = PartyState.renderChat(40)
             if (c.text.toString() != text.toString()) {

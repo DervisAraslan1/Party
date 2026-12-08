@@ -106,6 +106,16 @@ class PartyService : Service() {
                 // baloncuk görünüyorsa önizlemeyi o gösterir; sistem bildirimi gereksiz
                 if (bubble?.showing != true) Notifications.chat(this, who, text)
             }
+            "wt_open" -> {
+                val url = m.optString("url")
+                if (!NetflixController.isNetflixUrl(url)) return
+                val who = m.optString("name", "?")
+                val title = m.optString("title").take(120).ifBlank { "Netflix" }
+                val ep = m.optString("ep").take(80).ifBlank { null }
+                PartyState.shared = SharedTitle(who, title, url, ep)
+                PartyState.addChat(ChatLine(who, "📺 $title paylaştı" + (ep?.let { " · $it" } ?: ""), mine = false))
+                Notifications.shared(this, who, title, ep, url)
+            }
             else -> engine?.onRemote(m)
         }
     }
@@ -115,6 +125,16 @@ class PartyService : Service() {
         if (t.isEmpty()) return
         val ok = client?.send(JSONObject().put("type", "chat").put("text", t)) ?: false
         PartyState.addChat(ChatLine(if (ok) "Sen" else "Sen (gitmedi)", t, mine = true))
+    }
+
+    /** Netflix'ten Party'ye paylaşılan bağlantıyı odaya gönderir (ShareActivity çağırır). */
+    fun sendShare(title: String, url: String): Boolean {
+        val ep = engine?.netflix?.episode()?.label
+        val m = JSONObject().put("type", "wt_open").put("url", url).put("title", title)
+        if (ep != null) m.put("ep", ep)
+        val ok = client?.send(m) ?: false
+        if (ok) PartyState.addChat(ChatLine("Sen", "📺 $title paylaştın", mine = true))
+        return ok
     }
 
     private fun peers(a: JSONArray?): List<Peer> {

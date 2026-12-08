@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private lateinit var episodeText: TextView
     private lateinit var syncText: TextView
     private lateinit var bubbleBtn: Button
+    private lateinit var shareBtn: Button
 
     // Sohbet
     private lateinit var chatCard: LinearLayout
@@ -204,6 +205,25 @@ class MainActivity : Activity() {
         render()
     }
 
+    /** Netflix'te bir bölüm oynarken: medya oturumunun verdiği tüm alanlar (bölüm kimliği gizli mi diye). */
+    private fun showDump() {
+        val text = NetflixController.dump(this)
+        val tv = TextView(this).apply {
+            this.text = text; textSize = 12f; setTextColor(Color.WHITE); typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true); setPadding(px(18), px(12), px(18), px(12))
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Netflix verisi")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Kopyala") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Netflix verisi", text))
+                toast("Kopyalandı")
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
     private fun sendChat() {
         val t = chatInput.text.toString()
         if (t.isBlank()) return
@@ -259,6 +279,9 @@ class MainActivity : Activity() {
         episodeText.text = PartyState.episodeLabel ?: ""
         episodeText.visibility = if (PartyState.episodeLabel == null) View.GONE else View.VISIBLE
         syncText.text = PartyState.syncLabel
+        val s = PartyState.shared
+        shareBtn.visibility = if (s == null) View.GONE else View.VISIBLE
+        if (s != null) shareBtn.text = "▶ ${s.from}: ${s.title}" + (s.episode?.let { " · $it" } ?: "")
         bubbleBtn.text = when {
             !overlay -> "Sohbet baloncuğu: izin gerekli"
             PartyService.bubbleEnabled(this) -> "Sohbet baloncuğu: açık"
@@ -336,6 +359,9 @@ class MainActivity : Activity() {
         netflixText = labeled(roomCard, "Netflix")
         episodeText = row(roomCard, "").apply { setTextColor(MUTED); textSize = 13f }
         syncText = labeled(roomCard, "Son olay")
+        shareBtn = button(roomCard, "", primary = true) {
+            PartyState.shared?.let { s -> try { startActivity(NetflixController.openIntent(this, s.url)) } catch (_: Throwable) {} }
+        }
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         roomCard.addView(actions, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = px(10) })
         button(actions, "Netflix'i aç", primary = true, weight = 1f) { openNetflix() }
@@ -343,7 +369,8 @@ class MainActivity : Activity() {
         bubbleBtn = button(roomCard, "", primary = false) { toggleBubble() }
         button(roomCard, "Odadan ayrıl", primary = false) { PartyService.leave(this) }
         hint(roomCard, "Netflix'te aynı bölümü açın. Biriniz oynatınca, duraklatınca ya da sarınca diğerinde de olur. " +
-            "Netflix açıkken sohbet ekranın kenarındaki baloncukta.")
+            "Netflix açıkken sohbet ekranın kenarındaki baloncukta. Diziyi karşıya göndermek için Netflix'te dizinin " +
+            "sayfasında Paylaş → Party.")
 
         // Sohbet
         val right = if (wide) LinearLayout(this).apply {
@@ -362,6 +389,14 @@ class MainActivity : Activity() {
             setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { sendChat(); true } else false }
         }
         button(chatRow, "Gönder", primary = true) { sendChat() }
+
+        left.addView(TextView(this).apply {
+            text = "Tanı: Netflix'in verdiği bilgiler"
+            textSize = 13f; setTextColor(MUTED); gravity = Gravity.CENTER
+            setPadding(0, px(6), 0, px(6))
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setOnClickListener { showDump() }
+        })
 
         val leftScroll = ScrollView(this).apply { isFillViewport = true; addView(left) }
         if (!wide) return leftScroll.apply { setBackgroundColor(BG) }

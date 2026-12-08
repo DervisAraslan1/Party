@@ -13,6 +13,9 @@ enum class Conn { OFF, CONNECTING, CONNECTED }
 
 data class Peer(val id: String, val name: String)
 
+/** Netflix'ten paylaşılan dizi/film: karşı tarafta "Aç" ile Netflix o sayfada açılır. */
+data class SharedTitle(val from: String, val title: String, val url: String, val episode: String?)
+
 data class ChatLine(val from: String, val text: String, val mine: Boolean, val time: Long = System.currentTimeMillis())
 
 /**
@@ -41,6 +44,8 @@ object PartyState {
     val chat = ArrayDeque<ChatLine>()
     /** Baloncuk paneli kapalıyken gelen mesaj sayısı. */
     var unread = 0
+    /** Son paylaşılan başlık (karşıdan gelen). */
+    var shared: SharedTitle? = null
 
     val isHost get() = hostId != null && hostId == myId
     val others get() = peers.filter { it.id != myId }
@@ -88,7 +93,7 @@ object PartyState {
 
     fun reset() {
         room = null; conn = Conn.OFF; wasConnected = false; hostId = null; peers = emptyList()
-        syncLabel = "-"; rttMs = -1; chat.clear(); unread = 0
+        syncLabel = "-"; rttMs = -1; chat.clear(); unread = 0; shared = null
         changed()
     }
 }

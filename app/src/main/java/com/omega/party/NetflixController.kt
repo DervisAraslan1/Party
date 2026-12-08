@@ -154,6 +154,78 @@ class NetflixController(private val ctx: Context, private val onChange: () -> Un
             return enabled.contains(ctx.packageName)
         }
 
+        /** Yalnızca Netflix bağlantıları açılır (karşıdan gelen adres de bununla süzülür). */
+        fun isNetflixUrl(url: String): Boolean {
+            val u = try { android.net.Uri.parse(url) } catch (_: Throwable) { return false }
+            val host = u.host ?: return false
+            return u.scheme == "https" && (host == "netflix.com" || host.endsWith(".netflix.com"))
+        }
+
+        /** Netflix'i verilen sayfada açan intent (uygulama yoksa tarayıcı). */
+        fun openIntent(ctx: Context, url: String): android.content.Intent {
+            val view = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            val nf = android.content.Intent(view).setPackage(NETFLIX_PKG)
+            return if (nf.resolveActivity(ctx.packageManager) != null) nf else view
+        }
+
+        /**
+         * Tanı: Netflix medya oturumunun verdiği HER ŞEY (standart dışı alanlar dahil).
+         * Amaç bölüm kimliğinin gizli bir alanda olup olmadığını görmek. Video akışına dokunmaz.
+         */
+        fun dump(ctx: Context): String {
+            if (!hasAccess(ctx)) return "Bildirim erişimi yok (kurulum 1. adım)."
+            val msm = ctx.getSystemService(MediaSessionManager::class.java)
+            val list = try { msm.getActiveSessions(ComponentName(ctx, PartyListener::class.java)) }
+                catch (t: Throwable) { return "Okunamadı: ${t.message}" }
+            val c = list.firstOrNull { it.packageName == NETFLIX_PKG }
+                ?: return "Netflix medya oturumu yok. Netflix'te bir bölüm oynatıp tekrar dene.\nOturumlar: " +
+                    list.joinToString { it.packageName }.ifEmpty { "yok" }
+            val sb = StringBuilder()
+            fun bundle(name: String, b: android.os.Bundle?) {
+                if (b == null || b.isEmpty) { sb.append("$name: boş\n"); return }
+                for (k in b.keySet().sorted()) {
+                    @Suppress("DEPRECATION") val v = b.get(k)
+                    sb.append("$name[$k] = ${describe(v)}\n")
+                }
+            }
+            sb.append("Oturum etiketi: ${try { c.tag } catch (_: Throwable) { "?" }}\n")
+            sb.append("sessionActivity: ${c.sessionActivity?.creatorPackage ?: "yok"}\n")
+            bundle("extras", c.extras)
+            val m = c.metadata
+            if (m == null) sb.append("metadata: yok\n") else {
+                for (k in m.keySet().sorted()) {
+                    val v: Any? = m.getText(k) ?: m.getBitmap(k)?.let { "resim ${it.width}x${it.height}" }
+                        ?: m.getRating(k) ?: m.getLong(k)
+                    sb.append("metadata[${k.removePrefix("android.media.metadata.")}] = ${describe(v)}\n")
+                }
+                sb.append("description.mediaId = ${m.description?.mediaId}\n")
+                sb.append("description.mediaUri = ${m.description?.mediaUri}\n")
+                bundle("description.extras", m.description?.extras)
+            }
+            val ps = c.playbackState
+            if (ps != null) {
+                sb.append("state=${ps.state} pos=${ps.position} actions=${ps.actions} activeQueueItemId=${ps.activeQueueItemId}\n")
+                bundle("playbackState.extras", ps.extras)
+                for (a in ps.customActions) sb.append("customAction: ${a.action} / ${a.name}\n").also { bundle("  ca.extras", a.extras) }
+            }
+            sb.append("queueTitle: ${c.queueTitle}\n")
+            c.queue?.take(5)?.forEach { q ->
+                sb.append("queue[${q.queueId}] ${q.description.title} id=${q.description.mediaId} uri=${q.description.mediaUri}\n")
+                bundle("  q.extras", q.description.extras)
+            }
+            return sb.toString()
+        }
+
+        private fun describe(v: Any?): String = when (v) {
+            null -> "null"
+            is android.os.Bundle -> "{" + v.keySet().joinToString { k -> @Suppress("DEPRECATION") "$k=${v.get(k)}" } + "}"
+            is Array<*> -> v.joinToString(prefix = "[", postfix = "]")
+            is IntArray -> v.joinToString(prefix = "[", postfix = "]")
+            is LongArray -> v.joinToString(prefix = "[", postfix = "]")
+            else -> v.toString().take(300)
+        }
+
         fun fmt(ms: Long): String {
             val t = ms / 1000
             return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, (t / 60) % 60, t % 60)
