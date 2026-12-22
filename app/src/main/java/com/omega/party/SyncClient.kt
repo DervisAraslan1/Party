@@ -8,6 +8,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -20,6 +22,8 @@ class SyncClient(
     private val clientId: String,
     private val name: String,
     private val onMessage: (JSONObject) -> Unit,
+    /** İkili çerçeveler (ses): okuma iş parçacığında, beklemeden. */
+    private val onBinary: (ByteArray) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val http = OkHttpClient.Builder()
@@ -53,6 +57,13 @@ class SyncClient(
 
     fun send(obj: JSONObject): Boolean = ws?.send(obj.toString()) ?: false
 
+    /** Ses çerçevesi. Gönderim kuyruğu birikmişse (zayıf bağlantı) atılır: gecikme büyümesin. */
+    fun sendBinary(b: ByteArray): Boolean {
+        val w = ws ?: return false
+        if (w.queueSize() > 16_000) return false
+        return w.send(b.toByteString())
+    }
+
     private fun connect() {
         if (!active) return
         PartyState.conn = Conn.CONNECTING
@@ -75,6 +86,10 @@ class SyncClient(
                 main.post {
                     if (m.optString("type") == "pong") onPong(m) else onMessage(m)
                 }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (webSocket === ws) onBinary(bytes.toByteArray())
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

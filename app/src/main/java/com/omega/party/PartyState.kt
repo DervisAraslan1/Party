@@ -13,7 +13,7 @@ enum class Conn { OFF, CONNECTING, CONNECTED }
 
 data class Peer(val id: String, val name: String)
 
-/** Netflix'ten paylaşılan dizi/film: karşı tarafta "Aç" ile Netflix o sayfada açılır. */
+/** Yayın uygulamasından paylaşılan dizi/film/video: karşı tarafta "Aç" ile o uygulamada açılır. */
 data class SharedTitle(val from: String, val title: String, val url: String, val episode: String?)
 
 data class ChatLine(val from: String, val text: String, val mine: Boolean, val time: Long = System.currentTimeMillis())
@@ -31,9 +31,11 @@ object PartyState {
     var hostId: String? = null
     var peers: List<Peer> = emptyList()
 
-    /** Netflix uygulaması: oturum var mı, durum metni, bölüm etiketi. */
-    var netflixFound = false
-    var netflixLabel: String = "Netflix'te bir bölüm aç"
+    /** İzlenen video uygulaması: oturum var mı, hangi uygulama, durum metni, bölüm etiketi. */
+    var playerFound = false
+    var appPkg: String? = null
+    var appName: String? = null
+    var playerLabel: String = "Bir uygulamada video aç"
     var episodeLabel: String? = null
 
     /** Son senkron olayı ("Ali duraklattı", "kayma düzeltildi 2,4 sn" …). */
@@ -44,6 +46,21 @@ object PartyState {
     val chat = ArrayDeque<ChatLine>()
     /** Baloncuk paneli kapalıyken gelen mesaj sayısı. */
     var unread = 0
+    /** Sesli konuşma: benim mikrofonum açık mı (bas-konuş'ta: basılı mı), şu an konuşanlar (kimlik), mikrofonu açık olanlar. */
+    var micOn = false
+    var talking: Set<String> = emptySet()
+    var micPeers: Set<String> = emptySet()
+
+    fun nameOf(id: String) = peers.firstOrNull { it.id == id }?.name ?: "?"
+
+    /** "Ali konuşuyor" / "🎤 Ali" / boş. */
+    fun voiceLabel(): String {
+        val t = talking.filter { it != myId }
+        if (t.isNotEmpty()) return "🔊 " + t.joinToString { nameOf(it) } + " konuşuyor"
+        val m = micPeers.filter { it != myId && peers.any { p -> p.id == it } }
+        return if (m.isEmpty()) "" else "🎤 " + m.joinToString { nameOf(it) } + " mikrofonu açık"
+    }
+
     /** Son paylaşılan başlık (karşıdan gelen). */
     var shared: SharedTitle? = null
 
@@ -94,6 +111,7 @@ object PartyState {
     fun reset() {
         room = null; conn = Conn.OFF; wasConnected = false; hostId = null; peers = emptyList()
         syncLabel = "-"; rttMs = -1; chat.clear(); unread = 0; shared = null
+        micOn = false; talking = emptySet(); micPeers = emptySet()
         changed()
     }
 }

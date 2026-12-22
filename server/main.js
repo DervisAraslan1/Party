@@ -22,6 +22,8 @@ const STATIC = {
   "/favicon.png": ["favicon.png", "image/png", "public, max-age=3600"],
   "/version.json": ["version.json", "application/json", "no-cache"],
   "/Party.apk": ["Party.apk", "application/vnd.android.package-archive", "no-cache"],
+  // Test sürümü (indirme sayfasında görünmez; bağlantıyla verilir). Yoksa 404.
+  "/test/Party.apk": ["Party-test.apk", "application/vnd.android.package-archive", "no-cache"],
   "/.well-known/assetlinks.json": [".well-known/assetlinks.json", "application/json", "public, max-age=3600"],
 };
 
@@ -48,10 +50,11 @@ function serveStatic(req, res) {
   try { st = fs.statSync(file); } catch { return false; }
   const headers = { "content-type": entry[1], "content-length": st.size, "cache-control": entry[2],
                     "x-content-type-options": "nosniff" };
-  if (url === "/Party.apk") {
+  if (url === "/Party.apk" || url === "/test/Party.apk") {
+    const test = url !== "/Party.apk";
     let v = "";
-    try { v = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "version.json"), "utf8")).version || ""; } catch {}
-    headers["content-disposition"] = `attachment; filename="Party${v ? "-" + v : ""}.apk"`;
+    try { const j = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, "version.json"), "utf8")); v = (test ? j.test : j.version) || ""; } catch {}
+    headers["content-disposition"] = `attachment; filename="Party${v ? "-" + v : ""}${test ? "-test" : ""}.apk"`;
   }
   res.writeHead(200, headers);
   if (req.method === "HEAD") { res.end(); return true; }
@@ -68,6 +71,10 @@ const server = http.createServer((req, res) => {
   }
   res.writeHead(404); res.end();
 });
+
+// ses: 20 ms Opus paketleri (~60-120 bayt); saniyede 50 normal, pay bırakıldı
+const VOICE_MAX = 1500;
+const VOICE_PER_SEC = 120;
 
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 16 * 1024 });
 
@@ -98,7 +105,19 @@ wss.on("connection", (ws) => {
   ws._partyAlive = true;
   ws.on("pong", () => { ws._partyAlive = true; });
 
-  ws.on("message", (data) => {
+  ws.on("message", (data, isBinary) => {
+    // Ses çerçevesi (Opus): odadaki diğerlerine, başına gönderen kimliği eklenerek. JSON ayrıştırılmaz.
+    if (isBinary) {
+      const room = client.room && rooms.get(client.room);
+      if (!room || data.length === 0 || data.length > VOICE_MAX) return;
+      const sec = Math.floor(Date.now() / 1000);
+      if (client.vSec !== sec) { client.vSec = sec; client.vCount = 0; }
+      if (++client.vCount > VOICE_PER_SEC) return;
+      const id = Buffer.from(client.id, "utf8");
+      const out = Buffer.concat([Buffer.from([id.length]), id, data]);
+      for (const [cid, c] of room.clients) if (cid !== client.id && c.ws.readyState === 1) c.ws.send(out, { binary: true });
+      return;
+    }
     let m;
     try { m = JSON.parse(data.toString()); } catch { return; }
     if (!m || typeof m.type !== "string") return;
@@ -133,7 +152,7 @@ wss.on("connection", (ws) => {
     // Geri kalan her şey (wt_*, chat, ep): odadaki diğerlerine aynen, gönderen + sunucu zamanıyla
     const room = client.room && rooms.get(client.room);
     if (!room) return;
-    if (!/^(wt_[a-z]+|chat|ep)$/.test(m.type)) return;
+    if (!/^(wt_[a-z]+|chat|ep|voice)$/.test(m.type)) return;
     m.from = client.id;
     m.name = client.name;
     m.st = now;

@@ -11,18 +11,27 @@ HOST="${1:-party.voidsoft.com.tr}"
 SSH_HOST="${SSH_HOST:-voidsoft}"
 if [[ ! "$HOST" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]]; then echo "geçersiz alan adı: $HOST" >&2; exit 1; fi
 
-# İndirme sayfasındaki APK: build.gradle'daki sürümün dist/ çıktısı
-ver=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+# İndirme sayfasındaki (ana) APK: deploy/ana-surum'daki sürüm (dosya yoksa build.gradle'daki).
+# build.gradle'daki sürüm ana sürümden farklıysa o da TEST olarak /test/Party.apk'ya konur.
+# Test sürümünü ana yapmak: deploy/ana-surum'u güncelle, betiği tekrar çalıştır.
+code_ver=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+ver=$(tr -d ' \r\n' < deploy/ana-surum 2>/dev/null || true); ver=${ver:-$code_ver}
 apk="dist/Party-$ver.apk"
 [ -f "$apk" ] || { echo "APK yok: $apk (önce ./gradlew assembleRelease ve dist/'e kopyala)" >&2; exit 1; }
+test_ver=""
+if [ "$code_ver" != "$ver" ]; then
+  test_ver=$code_ver
+  [ -f "dist/Party-$test_ver.apk" ] || { echo "test APK yok: dist/Party-$test_ver.apk" >&2; exit 1; }
+fi
 
-echo "==> paketleniyor (APK $ver)"
+echo "==> paketleniyor (APK $ver${test_ver:+, test $test_ver})"
 stage=$(mktemp -d)
 cp deploy/Dockerfile server/main.js server/package.json server/package-lock.json "$stage/"
 cp -r server/public "$stage/public"
 cp "$apk" "$stage/public/Party.apk"
+if [ -n "$test_ver" ]; then cp "dist/Party-$test_ver.apk" "$stage/public/Party-test.apk"; fi
 size=$(wc -c < "$apk")
-printf '{"version":"%s","sizeMb":"%s"}\n' "$ver" "$(awk "BEGIN{printf \"%.1f\", $size/1048576}")" > "$stage/public/version.json"
+printf '{"version":"%s","sizeMb":"%s","test":"%s"}\n' "$ver" "$(awk "BEGIN{printf \"%.1f\", $size/1048576}")" "$test_ver" > "$stage/public/version.json"
 tar -czf "$stage.tgz" -C "$stage" .
 scp -q "$stage.tgz" "$SSH_HOST:/tmp/party-build.tgz"
 rm -rf "$stage" "$stage.tgz"

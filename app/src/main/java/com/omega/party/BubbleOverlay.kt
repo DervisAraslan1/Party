@@ -32,7 +32,7 @@ import android.widget.TextView
 import kotlin.math.abs
 
 /**
- * Netflix'in üstünde yüzen Party baloncuğu: sürüklenir, kenara yapışır, okunmamış sayısı gösterir.
+ * Video uygulamasının üstünde yüzen Party baloncuğu: sürüklenir, kenara yapışır, okunmamış sayısı gösterir.
  * Dokununca küçük sohbet paneli açılır. Gelen mesaj, panel kapalıyken baloncuğun yanında 4 sn görünür.
  */
 class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> Unit) {
@@ -53,6 +53,7 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
     private var panelStatus: TextView? = null
     private var panelInput: EditText? = null
     private var panelShare: TextView? = null
+    private var panelMic: TextView? = null
 
     private var preview: TextView? = null
     private var lastChatSize = 0
@@ -127,29 +128,59 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
         try { wm.addView(outer, lp) } catch (_: Throwable) { bubble = null }
     }
 
+    /** Bas-konuş modunda baloncuğa basılı tutmak = konuşmak (kısa dokunuş paneli açar, sürükleme taşır). */
     private inner class DragTouch : View.OnTouchListener {
         private var downX = 0f; private var downY = 0f
         private var startX = 0; private var startY = 0
         private var moved = false
+        private var talking = false
+        private val startTalk = Runnable {
+            if (moved) return@Runnable
+            if (!micAllowed()) return@Runnable
+            talking = true
+            PartyService.current?.setMic(true)
+        }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             val lp = bubbleParams ?: return false
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false
+                    downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; moved = false; talking = false
+                    if (PartyService.voiceMode(ctx) == "ptt") main.postDelayed(startTalk, PTT_DELAY)
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (talking) return true
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!moved && (abs(dx) > px(8) || abs(dy) > px(8))) { moved = true; hidePreview() }
+                    if (!moved && (abs(dx) > px(8) || abs(dy) > px(8))) { moved = true; hidePreview(); main.removeCallbacks(startTalk) }
                     if (moved) {
                         lp.x = startX + dx.toInt(); lp.y = startY + dy.toInt()
                         try { wm.updateViewLayout(v, lp) } catch (_: Throwable) {}
                     }
                 }
-                MotionEvent.ACTION_UP -> if (moved) snap(v, lp) else togglePanel()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(startTalk)
+                    when {
+                        talking -> { talking = false; PartyService.current?.setMic(false) }
+                        e.actionMasked == MotionEvent.ACTION_CANCEL -> {}
+                        moved -> snap(v, lp)
+                        else -> togglePanel()
+                    }
+                }
             }
             return true
         }
+    }
+
+    /** Mikrofon izni yoksa Party ekranını açar (izin yalnız ekrandan istenebilir). */
+    private fun micAllowed(): Boolean {
+        if (!VoiceEngine.supported) return false
+        if (PartyService.micGranted(ctx)) return true
+        try {
+            ctx.startActivity(android.content.Intent(ctx, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Throwable) {}
+        android.widget.Toast.makeText(ctx, "Mikrofon izni: Party'de 🎤 düğmesine bas", android.widget.Toast.LENGTH_LONG).show()
+        return false
     }
 
     private fun snap(v: View, lp: WindowManager.LayoutParams) {
@@ -196,13 +227,32 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
         val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         panelStatus = TextView(ctx).apply { textSize = 12f; setTextColor(Color.parseColor("#C9C1DA")); maxLines = 2 }
         header.addView(panelStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // 🎤: hep açık modunda aç/kapat, bas-konuş'ta basılı tut
+        panelMic = TextView(ctx).apply {
+            textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(px(10), px(4), px(10), px(4))
+            setOnTouchListener { v, e ->
+                val ptt = PartyService.voiceMode(ctx) == "ptt"
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> if (ptt && micAllowed()) PartyService.current?.setMic(true)
+                    MotionEvent.ACTION_UP -> {
+                        if (ptt) PartyService.current?.setMic(false)
+                        else if (micAllowed()) PartyService.current?.setMic(!PartyState.micOn)
+                        v.performClick()
+                    }
+                    MotionEvent.ACTION_CANCEL -> if (ptt) PartyService.current?.setMic(false)
+                }
+                true
+            }
+        }
+        if (VoiceEngine.supported) header.addView(panelMic)
         header.addView(TextView(ctx).apply {
             text = "✕"; textSize = 18f; setTextColor(Color.WHITE); setPadding(px(12), px(2), px(2), px(2))
             setOnClickListener { closePanel() }
         })
         root.addView(header)
 
-        // karşı taraf Netflix'ten bir dizi paylaştıysa: tek dokunuşla Netflix'te aç
+        // karşı taraf bir dizi/video paylaştıysa: tek dokunuşla o uygulamada aç
         panelShare = TextView(ctx).apply {
             textSize = 14f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
             setPadding(px(12), px(10), px(12), px(10))
@@ -215,7 +265,7 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
             setOnClickListener {
                 val s = PartyState.shared ?: return@setOnClickListener
                 closePanel()
-                try { ctx.startActivity(NetflixController.openIntent(ctx, s.url)) } catch (_: Throwable) {}
+                try { ctx.startActivity(Platforms.openIntent(ctx, s.url)) } catch (_: Throwable) {}
             }
         }
         root.addView(panelShare, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -249,7 +299,7 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
         val bubbleLeft = blp == null || blp.x + blp.width / 2 < w / 2
         val lp = WindowManager.LayoutParams(
             pw, ViewGroup.LayoutParams.WRAP_CONTENT, overlayType(),
-            // odaklanabilir (klavye için) ama dışarıya dokunuş Netflix'e geçer
+            // odaklanabilir (klavye için) ama dışarıya dokunuş alttaki uygulamaya geçer
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
@@ -269,7 +319,7 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
         val p = panel ?: return
         panelInput?.let { ctx.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(it.windowToken, 0) }
         safeRemove(p)
-        panel = null; panelChat = null; panelScroll = null; panelStatus = null; panelInput = null; panelShare = null
+        panel = null; panelChat = null; panelScroll = null; panelStatus = null; panelInput = null; panelShare = null; panelMic = null
     }
 
     private fun submit() {
@@ -283,7 +333,18 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
 
     fun refresh() {
         val connected = PartyState.conn == Conn.CONNECTED && PartyState.others.isNotEmpty()
-        ring?.setColor(Color.parseColor(if (connected) "#4ADE80" else if (PartyState.conn == Conn.CONNECTING) "#FBBF24" else "#1A1526"))
+        // halka: ben konuşuyorsam kırmızı, karşı konuşuyorsa mavi, yoksa bağlantı rengi
+        ring?.setColor(Color.parseColor(when {
+            PartyState.micOn -> "#FF2D55"
+            PartyState.talking.any { it != PartyState.myId } -> "#38BDF8"
+            connected -> "#4ADE80"
+            PartyState.conn == Conn.CONNECTING -> "#FBBF24"
+            else -> "#1A1526"
+        }))
+        panelMic?.let { m ->
+            m.text = if (PartyState.micOn) "🔴" else "🎤"
+            m.background = if (PartyState.micOn) GradientDrawable().apply { cornerRadius = px(14).toFloat(); setColor(Color.parseColor("#55FF2D55")) } else null
+        }
 
         // yeni gelen mesajlar
         val size = PartyState.chat.size
@@ -300,11 +361,11 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
             it.visibility = if (PartyState.unread > 0 && !panelOpen) View.VISIBLE else View.GONE
             it.text = if (PartyState.unread > 9) "9+" else PartyState.unread.toString()
         }
-        panelStatus?.text = "${PartyState.connLabel()}\n${PartyState.syncLabel}"
+        panelStatus?.text = "${PartyState.connLabel()}\n${PartyState.voiceLabel().ifEmpty { PartyState.syncLabel }}"
         panelShare?.let { b ->
             val s = PartyState.shared
             b.visibility = if (s == null) View.GONE else View.VISIBLE
-            if (s != null) b.text = "▶  ${s.from}: ${s.title}" + (s.episode?.let { " · $it" } ?: "") + "  —  Netflix'te aç"
+            if (s != null) b.text = "▶  ${s.from}: ${s.title}" + (s.episode?.let { " · $it" } ?: "") + "  —  aç" + (Platforms.byUrl(s.url)?.let { " (${it.name})" } ?: "")
         }
         panelChat?.let { c ->
             val text = PartyState.renderChat(40)
@@ -374,4 +435,8 @@ class BubbleOverlay(private val ctx: Context, private val sendChat: (String) -> 
 
     private fun safeRemove(v: View) { try { wm.removeView(v) } catch (_: Throwable) {} }
     private fun px(v: Int) = (v * dp).toInt()
+
+    companion object {
+        private const val PTT_DELAY = 300L
+    }
 }

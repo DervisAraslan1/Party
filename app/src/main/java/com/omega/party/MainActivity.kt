@@ -29,7 +29,7 @@ import java.util.UUID
 
 /**
  * Tek ekran: kurulum adımları → oda aç / katıl → oda durumu + sohbet.
- * Video Netflix uygulamasında oynar; bu ekran sadece kontrol paneli.
+ * Video kendi uygulamasında (Netflix, YouTube, TV+ …) oynar; bu ekran sadece kontrol paneli.
  * Geniş ekranda (tablet, yatay) oda bilgisi solda, sohbet sağda.
  */
 class MainActivity : Activity() {
@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     private lateinit var notifBtn: Button
     private lateinit var overlayRow: TextView
     private lateinit var overlayBtn: Button
-    private lateinit var netflixRow: TextView
+    private lateinit var appsRow: TextView
 
     // Lobi
     private lateinit var lobbyCard: LinearLayout
@@ -59,11 +59,17 @@ class MainActivity : Activity() {
     private lateinit var roomCode: TextView
     private lateinit var connText: TextView
     private lateinit var peopleText: TextView
-    private lateinit var netflixText: TextView
+    private lateinit var playerText: TextView
     private lateinit var episodeText: TextView
     private lateinit var syncText: TextView
     private lateinit var bubbleBtn: Button
     private lateinit var shareBtn: Button
+
+    // Sesli konuşma
+    private lateinit var voiceCard: LinearLayout
+    private lateinit var micBtn: Button
+    private lateinit var modeBtn: Button
+    private lateinit var voiceText: TextView
 
     // Sohbet
     private lateinit var chatCard: LinearLayout
@@ -123,7 +129,7 @@ class MainActivity : Activity() {
         codeInput.setText(code)
         val name = nameInput.text.toString().trim()
         if (name.isEmpty()) { toast("Adını yaz, sonra Katıl'a bas"); nameInput.requestFocus(); return }
-        if (!NetflixController.hasAccess(this)) { toast("Önce kurulumdaki 1. adımı tamamla, sonra Katıl'a bas"); return }
+        if (!PlayerController.hasAccess(this)) { toast("Önce kurulumdaki 1. adımı tamamla, sonra Katıl'a bas"); return }
         PartyService.join(this, code, name)
         render()
     }
@@ -135,6 +141,33 @@ class MainActivity : Activity() {
         PartyState.unread = 0
         PartyState.addListener(render)
         PartyState.changed()   // servis baloncuğu gizlesin
+        PartyService.current?.ensureMicForeground()
+        render()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_MIC) return
+        if (PartyService.micGranted(this)) {
+            PartyService.current?.ensureMicForeground()
+            if (PartyService.voiceMode(this) == "open") PartyService.current?.setMic(true)
+            else toast("Hazır: konuşmak için düğmeye basılı tut")
+        } else toast("Mikrofon izni verilmedi")
+        render()
+    }
+
+    /** Mikrofon izni yoksa ister; varsa true. */
+    private fun micReady(): Boolean {
+        if (!VoiceEngine.supported) { toast("Sesli konuşma Android 10 ve üstünde çalışır"); return false }
+        if (PartyService.micGranted(this)) return true
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+        return false
+    }
+
+    private fun toggleVoiceMode() {
+        val next = if (PartyService.voiceMode(this) == "open") "ptt" else "open"
+        prefs.edit().putString("voiceMode", next).apply()
+        PartyService.current?.setMic(false)
         render()
     }
 
@@ -155,7 +188,7 @@ class MainActivity : Activity() {
     }
 
     private fun ready(): Boolean {
-        if (!NetflixController.hasAccess(this)) { toast("Önce 1. adım: Netflix erişim izni"); return false }
+        if (!PlayerController.hasAccess(this)) { toast("Önce 1. adım: oynatıcıyı okuma izni"); return false }
         return true
     }
 
@@ -182,9 +215,27 @@ class MainActivity : Activity() {
             .putExtra(Intent.EXTRA_TEXT, text), "Davet gönder"))
     }
 
-    private fun openNetflix() {
-        val i = packageManager.getLaunchIntentForPackage(NetflixController.NETFLIX_PKG)
-        if (i == null) toast("Netflix uygulaması kurulu değil") else startActivity(i)
+    /** Kurulu bilinen yayın uygulamaları (ad, paket). */
+    private fun installedApps(): List<Pair<String, String>> = Platforms.known.mapNotNull { p ->
+        p.pkgs.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }?.let { (if (p.noSync) "${p.name} (senkron yok)" else p.name) to it }
+    }
+
+    /** İzlenen uygulamaya dön; yoksa kurulu yayın uygulamalarından seçtir. */
+    private fun openPlayer() {
+        PartyState.appPkg?.let { pkg ->
+            packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it); return }
+        }
+        val apps = installedApps()
+        when (apps.size) {
+            0 -> toast("Bilinen bir yayın uygulaması bulunamadı; istediğin uygulamada videoyu aç")
+            1 -> packageManager.getLaunchIntentForPackage(apps[0].second)?.let { startActivity(it) }
+            else -> AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Hangi uygulama?")
+                .setItems(apps.map { it.first }.toTypedArray()) { _, i ->
+                    packageManager.getLaunchIntentForPackage(apps[i].second)?.let { startActivity(it) }
+                }
+                .show()
+        }
     }
 
     private fun openAccessSettings() {
@@ -205,19 +256,19 @@ class MainActivity : Activity() {
         render()
     }
 
-    /** Netflix'te bir bölüm oynarken: medya oturumunun verdiği tüm alanlar (bölüm kimliği gizli mi diye). */
+    /** Bir uygulamada video oynarken: tüm medya oturumlarının verdiği alanlar (yeni uygulama çalışır mı diye). */
     private fun showDump() {
-        val text = NetflixController.dump(this)
+        val text = PlayerController.dump(this)
         val tv = TextView(this).apply {
             this.text = text; textSize = 12f; setTextColor(Color.WHITE); typeface = Typeface.MONOSPACE
             setTextIsSelectable(true); setPadding(px(18), px(12), px(18), px(12))
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Netflix verisi")
+            .setTitle("Oynatıcı verisi")
             .setView(ScrollView(this).apply { addView(tv) })
             .setPositiveButton("Kopyala") { _, _ ->
                 getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("Netflix verisi", text))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Oynatıcı verisi", text))
                 toast("Kopyalandı")
             }
             .setNegativeButton("Kapat", null)
@@ -237,25 +288,27 @@ class MainActivity : Activity() {
 
     private val render: () -> Unit = render@{
         if (!::setupCard.isInitialized) return@render
-        val access = NetflixController.hasAccess(this)
+        val access = PlayerController.hasAccess(this)
         val notif = Build.VERSION.SDK_INT < 33 ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         val overlay = Settings.canDrawOverlays(this)
-        val netflixInstalled = packageManager.getLaunchIntentForPackage(NetflixController.NETFLIX_PKG) != null
+        val apps = installedApps()
 
-        accessRow.text = (if (access) "✓ " else "1. ") + "Netflix'i okuma izni (bildirim erişimi)"
+        accessRow.text = (if (access) "✓ " else "1. ") + "Oynatıcıyı okuma izni (bildirim erişimi)"
         accessBtn.visibility = if (access) View.GONE else View.VISIBLE
         notifRow.text = (if (notif) "✓ " else "2. ") + "Bildirim izni (sohbet ve bölüm uyarıları)"
         notifBtn.visibility = if (notif) View.GONE else View.VISIBLE
-        overlayRow.text = (if (overlay) "✓ " else "3. ") + "Netflix üstünde sohbet baloncuğu (isteğe bağlı)"
+        overlayRow.text = (if (overlay) "✓ " else "3. ") + "Video üstünde sohbet baloncuğu (isteğe bağlı)"
         overlayBtn.visibility = if (overlay) View.GONE else View.VISIBLE
-        netflixRow.text = if (netflixInstalled) "✓ Netflix uygulaması kurulu" else "✗ Netflix uygulaması kurulu değil"
-        setupCard.visibility = if (access && notif && overlay && netflixInstalled) View.GONE else View.VISIBLE
+        appsRow.text = if (apps.isNotEmpty()) "✓ Kurulu: ${apps.joinToString { it.first }}"
+            else "Bilinen yayın uygulaması yok — başka bir uygulamayla da denenebilir"
+        setupCard.visibility = if (access && notif && overlay) View.GONE else View.VISIBLE
 
         val inRoom = PartyState.room != null
         lobbyCard.visibility = if (inRoom) View.GONE else View.VISIBLE
         roomCard.visibility = if (inRoom) View.VISIBLE else View.GONE
         chatCard.visibility = if (inRoom) View.VISIBLE else View.GONE
+        voiceCard.visibility = if (inRoom) View.VISIBLE else View.GONE
 
         if (!inRoom) {
             val last = prefs.getString("lastRoom", null)
@@ -275,13 +328,23 @@ class MainActivity : Activity() {
             (if (p.id == PartyState.myId) "Sen" else p.name) + if (p.id == PartyState.hostId) " (yönetici)" else ""
         }
         peopleText.text = if (PartyState.others.isEmpty()) "Sen — arkadaşını bekliyorsun" else people.joinToString(", ")
-        netflixText.text = PartyState.netflixLabel
+        playerText.text = PartyState.appName?.let { "$it · ${PartyState.playerLabel}" } ?: PartyState.playerLabel
         episodeText.text = PartyState.episodeLabel ?: ""
         episodeText.visibility = if (PartyState.episodeLabel == null) View.GONE else View.VISIBLE
         syncText.text = PartyState.syncLabel
         val s = PartyState.shared
         shareBtn.visibility = if (s == null) View.GONE else View.VISIBLE
         if (s != null) shareBtn.text = "▶ ${s.from}: ${s.title}" + (s.episode?.let { " · $it" } ?: "")
+        val ptt = PartyService.voiceMode(this) == "ptt"
+        micBtn.text = when {
+            !VoiceEngine.supported -> "Sesli konuşma için Android 10+ gerekli"
+            ptt && PartyState.micOn -> "🔴 Konuşuyorsun… (bırakınca kapanır)"
+            ptt -> "🎤 Basılı tut, konuş"
+            PartyState.micOn -> "🔴 Mikrofon açık · kapat"
+            else -> "🎤 Mikrofonu aç"
+        }
+        modeBtn.text = if (ptt) "Mod: bas-konuş  ·  hep açık'a geç" else "Mod: hep açık  ·  bas-konuş'a geç"
+        voiceText.text = PartyState.voiceLabel().ifEmpty { if (PartyState.micOn) "Seni duyuyorlar" else "Kimse konuşmuyor" }
         bubbleBtn.text = when {
             !overlay -> "Sohbet baloncuğu: izin gerekli"
             PartyService.bubbleEnabled(this) -> "Sohbet baloncuğu: açık"
@@ -308,7 +371,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
         })
         left.addView(TextView(this).apply {
-            text = "Netflix'i birlikte, aynı anda izleyin"
+            text = "Netflix, YouTube, TV+… birlikte, aynı anda izleyin"
             textSize = 15f
             setTextColor(MUTED)
             setPadding(0, px(2), 0, px(18))
@@ -319,15 +382,15 @@ class MainActivity : Activity() {
         accessRow = row(setupCard, "")
         accessBtn = button(setupCard, "İzni ver", primary = false) { openAccessSettings() }
         hint(setupCard, "Ayarlarda Party'yi aç. \"Kısıtlı ayar\" uyarısı çıkarsa: Ayarlar → Uygulamalar → Party → " +
-            "sağ üstte ⋮ → Kısıtlı ayarlara izin ver, sonra tekrar dene. Party yalnızca Netflix'in oynatma " +
-            "durumunu okur; bildirimlerini okumaz.")
+            "sağ üstte ⋮ → Kısıtlı ayarlara izin ver, sonra tekrar dene. Party yalnızca video uygulamasının " +
+            "oynatma durumunu okur; bildirimlerini kaydetmez, bir yere göndermez.")
         notifRow = row(setupCard, "")
         notifBtn = button(setupCard, "Bildirime izin ver", primary = false) {
             if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         overlayRow = row(setupCard, "")
         overlayBtn = button(setupCard, "Baloncuğa izin ver", primary = false) { openOverlaySettings() }
-        netflixRow = row(setupCard, "")
+        appsRow = row(setupCard, "")
 
         // Lobi
         lobbyCard = card(left, "Oda")
@@ -356,21 +419,45 @@ class MainActivity : Activity() {
         roomCard.addView(roomCode)
         connText = row(roomCard, "")
         peopleText = labeled(roomCard, "Kişiler")
-        netflixText = labeled(roomCard, "Netflix")
+        playerText = labeled(roomCard, "Oynatıcı")
         episodeText = row(roomCard, "").apply { setTextColor(MUTED); textSize = 13f }
         syncText = labeled(roomCard, "Son olay")
         shareBtn = button(roomCard, "", primary = true) {
-            PartyState.shared?.let { s -> try { startActivity(NetflixController.openIntent(this, s.url)) } catch (_: Throwable) {} }
+            PartyState.shared?.let { s -> try { startActivity(Platforms.openIntent(this, s.url)) } catch (_: Throwable) {} }
         }
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         roomCard.addView(actions, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = px(10) })
-        button(actions, "Netflix'i aç", primary = true, weight = 1f) { openNetflix() }
+        button(actions, "İzlemeye git", primary = true, weight = 1f) { openPlayer() }
         button(actions, "Davet et", primary = false, weight = 1f) { invite() }
         bubbleBtn = button(roomCard, "", primary = false) { toggleBubble() }
         button(roomCard, "Odadan ayrıl", primary = false) { PartyService.leave(this) }
-        hint(roomCard, "Netflix'te aynı bölümü açın. Biriniz oynatınca, duraklatınca ya da sarınca diğerinde de olur. " +
-            "Netflix açıkken sohbet ekranın kenarındaki baloncukta. Diziyi karşıya göndermek için Netflix'te dizinin " +
-            "sayfasında Paylaş → Party.")
+        hint(roomCard, "Aynı uygulamada (Netflix, YouTube, TV+ …) aynı bölümü/videoyu açın. Biriniz oynatınca, " +
+            "duraklatınca ya da sarınca diğerinde de olur. Sohbet ekranın kenarındaki baloncukta. Karşıya bir şey " +
+            "açtırmak için uygulamada Paylaş → Party (Netflix'te dizinin sayfasındaki Paylaş).")
+
+        // Sesli konuşma
+        voiceCard = card(left, "Sesli konuşma")
+        voiceText = row(voiceCard, "")
+        micBtn = button(voiceCard, "", primary = true) {
+            // hep açık modunda dokunuş aç/kapat; bas-konuş'ta dokunuşu aşağıdaki dokunma dinleyicisi işler
+            if (PartyService.voiceMode(this) != "open") return@button
+            if (!micReady()) return@button
+            PartyService.current?.setMic(!PartyState.micOn)
+        }
+        micBtn.setOnTouchListener { v, e ->
+            if (PartyService.voiceMode(this) != "ptt") return@setOnTouchListener false
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { if (micReady()) PartyService.current?.setMic(true); v.isPressed = true }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    PartyService.current?.setMic(false); v.isPressed = false
+                }
+            }
+            true
+        }
+        modeBtn = button(voiceCard, "", primary = false) { toggleVoiceMode() }
+        hint(voiceCard, "Kulaklık takın: hoparlörden izlerken dizinin sesi de mikrofona girer, karşı taraf yankı duyar. " +
+            "Konuşma sesi medya sesiyle aynı düğmeden ayarlanır. Baloncukta: bas-konuş modunda baloncuğa basılı tut, " +
+            "hep açık modunda paneldeki 🎤 ile aç/kapat.")
 
         // Sohbet
         val right = if (wide) LinearLayout(this).apply {
@@ -391,7 +478,7 @@ class MainActivity : Activity() {
         button(chatRow, "Gönder", primary = true) { sendChat() }
 
         left.addView(TextView(this).apply {
-            text = "Tanı: Netflix'in verdiği bilgiler"
+            text = "Tanı: uygulamaların verdiği bilgiler"
             textSize = 13f; setTextColor(MUTED); gravity = Gravity.CENTER
             setPadding(0, px(6), 0, px(6))
             paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
@@ -483,6 +570,7 @@ class MainActivity : Activity() {
         private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
         private const val CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         private val CODE_RE = Regex("^[A-Z0-9]{6}$")
+        private const val REQ_MIC = 7
 
         private val BG = Color.parseColor("#0E0B16")
         private val CARD = Color.parseColor("#1A1526")

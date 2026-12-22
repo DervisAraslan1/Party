@@ -32,8 +32,9 @@ object Notifications {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun openNetflix(ctx: Context): PendingIntent {
-        val i = ctx.packageManager.getLaunchIntentForPackage(NetflixController.NETFLIX_PKG)
+    /** Karşının izlediği uygulamayı açar (bizde kurulu değilse Party'yi). */
+    private fun openPlayer(ctx: Context, pkg: String?): PendingIntent {
+        val i = pkg?.takeIf { it.isNotEmpty() }?.let { ctx.packageManager.getLaunchIntentForPackage(it) }
             ?: Intent(ctx, MainActivity::class.java)
         return PendingIntent.getActivity(ctx, 1, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -53,17 +54,17 @@ object Notifications {
             .build()
     }
 
-    fun episode(ctx: Context, who: String, label: String) {
+    fun episode(ctx: Context, who: String, label: String, pkg: String?) {
         val key = "$who|$label"
         val now = System.currentTimeMillis()
         if (key == lastEpisodeNotice && now - lastEpisodeAt < 60_000) return
         lastEpisodeNotice = key; lastEpisodeAt = now
         notify(ctx, ID_EPISODE, Notification.Builder(ctx, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_party)
-            .setContentTitle("$who başka bölüme geçti")
+            .setContentTitle("$who başka içeriğe geçti")
             .setContentText("$label — sen de geç")
             .setAutoCancel(true)
-            .setContentIntent(openNetflix(ctx))
+            .setContentIntent(openPlayer(ctx, pkg ?: PartyState.appPkg))
             .build())
     }
 
@@ -78,16 +79,19 @@ object Notifications {
             .build())
     }
 
+    /** Senkron desteklemeyen uygulama için kısa uyarı (TV+). */
+    fun noSyncNote(p: Platform) = if (p.noSync) " — senkron yok, 1-2-3 ile başlatın" else ""
+
     fun shared(ctx: Context, who: String, title: String, episode: String?, url: String) {
-        val open = PendingIntent.getActivity(ctx, 3, NetflixController.openIntent(ctx, url),
+        val open = PendingIntent.getActivity(ctx, 3, Platforms.openIntent(ctx, url),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         notify(ctx, ID_SHARE, Notification.Builder(ctx, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_party)
             .setContentTitle("$who bunu açtı: $title")
-            .setContentText(episode?.let { "$it · dokun, Netflix'te aç" } ?: "Dokun, Netflix'te aç")
+            .setContentText(episode?.let { "$it · dokun, aç" } ?: ("Dokun, aç" + (Platforms.byUrl(url)?.let { " (${it.name})" + noSyncNote(it) } ?: "")))
             .setAutoCancel(true)
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Netflix'te aç", open).build())
+            .addAction(Notification.Action.Builder(null, "Aç", open).build())
             .build())
     }
 

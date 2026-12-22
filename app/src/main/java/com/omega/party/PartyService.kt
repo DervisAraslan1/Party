@@ -10,8 +10,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Odada olunduğu sürece çalışan ön plan servisi: röle bağlantısı + Netflix senkronu.
- * Uygulama ekranı kapalıyken (Netflix öndeyken) senkron bununla sürer.
+ * Odada olunduğu sürece çalışan ön plan servisi: röle bağlantısı + oynatıcı senkronu.
+ * Uygulama ekranı kapalıyken (video uygulaması öndeyken) senkron bununla sürer.
  */
 class PartyService : Service() {
 
@@ -19,6 +19,7 @@ class PartyService : Service() {
     private var engine: SyncEngine? = null
     private var lastNoticeText = ""
     private var bubble: BubbleOverlay? = null
+    private var voice: VoiceEngine? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -44,11 +45,42 @@ class PartyService : Service() {
 
     private fun goForeground(text: String) {
         val n = Notifications.service(this, text)
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(Notifications.ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(Notifications.ID_SERVICE, n)
+        // mikrofon izni varsa servis "mikrofon" türünü de alır: video uygulaması öndeyken de konuşulabilsin.
+        // Bu tür yalnızca uygulama görünürken başlatılabilir (katılma ve izin anı ekrandan olur).
+        val mic = if (Build.VERSION.SDK_INT >= 30 && micGranted(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+        try {
+            when {
+                Build.VERSION.SDK_INT >= 34 ->
+                    startForeground(Notifications.ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or mic)
+                Build.VERSION.SDK_INT >= 30 && mic != 0 -> startForeground(Notifications.ID_SERVICE, n, mic)
+                else -> startForeground(Notifications.ID_SERVICE, n)
+            }
+            micForeground = mic != 0
+        } catch (t: Throwable) {
+            // arka plandan mikrofon türü reddedilir: o zaman mikrofonsuz devam
+            if (Build.VERSION.SDK_INT >= 34) startForeground(Notifications.ID_SERVICE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(Notifications.ID_SERVICE, n)
+            micForeground = false
         }
+    }
+
+    private var micForeground = false
+
+    /** Ekran açıkken (MainActivity) çağrılır: izin sonradan verildiyse servise mikrofon türünü ekler. */
+    fun ensureMicForeground() {
+        if (PartyState.room == null || micForeground || !micGranted(this)) return
+        goForeground(lastNoticeText.ifEmpty { PartyState.connLabel() })
+    }
+
+    /** Mikrofonu aç/kapat (hep açık modunda düğme, bas-konuş'ta basılı tutma). */
+    fun setMic(on: Boolean) {
+        val v = voice ?: return
+        if (on && (!VoiceEngine.supported || !micGranted(this))) return
+        if (PartyState.micOn == on) return
+        PartyState.micOn = on
+        v.setTransmit(on)
+        client?.send(JSONObject().put("type", "voice").put("on", on))
+        PartyState.changed()
     }
 
     private fun join(room: String, name: String) {
@@ -59,9 +91,16 @@ class PartyService : Service() {
         getSharedPreferences("party", MODE_PRIVATE).edit().putString("lastRoom", room).apply()
         PartyState.chat.clear()
         val e = SyncEngine(this)
-        val c = SyncClient(room, PartyState.myId, name, ::onMessage)
+        val c = SyncClient(room, PartyState.myId, name, ::onMessage) { voice?.onFrame(it) }
         e.client = c
         engine = e; client = c
+        voice = VoiceEngine { c.sendBinary(it) }.also { v ->
+            v.onTxError = { msg ->
+                PartyState.micOn = false
+                PartyState.syncLabel = msg
+                PartyState.changed()
+            }
+        }
         PartyState.addListener(stateListener)
         e.start()
         c.start()
@@ -75,12 +114,15 @@ class PartyService : Service() {
                 PartyState.hostId = m.optString("host")
                 PartyState.peers = peers(m.optJSONArray("peers"))
                 PartyState.changed()
+                // yeniden bağlanınca açık mikrofonu karşıya tekrar bildir
+                if (PartyState.micOn) client?.send(JSONObject().put("type", "voice").put("on", true))
             }
             "peer_join" -> {
                 PartyState.hostId = m.optString("host")
                 PartyState.peers = peers(m.optJSONArray("peers"))
                 PartyState.syncLabel = "${m.optString("name")} katıldı"
                 PartyState.changed()
+                if (PartyState.micOn) client?.send(JSONObject().put("type", "voice").put("on", true))
                 // yeni gelen hemen aynı yere gelsin
                 android.os.Handler(mainLooper).postDelayed({ engine?.sendSyncNow() }, 1200)
             }
@@ -88,6 +130,7 @@ class PartyService : Service() {
                 PartyState.hostId = m.optString("host")
                 PartyState.peers = peers(m.optJSONArray("peers"))
                 PartyState.syncLabel = "${m.optString("name")} ayrıldı"
+                PartyState.micPeers = PartyState.micPeers - m.optString("id")
                 PartyState.changed()
             }
             "error" -> {
@@ -106,14 +149,20 @@ class PartyService : Service() {
                 // baloncuk görünüyorsa önizlemeyi o gösterir; sistem bildirimi gereksiz
                 if (bubble?.showing != true) Notifications.chat(this, who, text)
             }
+            "voice" -> {
+                val id = m.optString("from")
+                PartyState.micPeers = if (m.optBoolean("on")) PartyState.micPeers + id else PartyState.micPeers - id
+                PartyState.changed()
+            }
             "wt_open" -> {
                 val url = m.optString("url")
-                if (!NetflixController.isNetflixUrl(url)) return
+                if (!Platforms.isAllowedUrl(url)) return
                 val who = m.optString("name", "?")
-                val title = m.optString("title").take(120).ifBlank { "Netflix" }
+                val title = m.optString("title").take(120).ifBlank { Platforms.byUrl(url)?.name ?: "Video" }
                 val ep = m.optString("ep").take(80).ifBlank { null }
                 PartyState.shared = SharedTitle(who, title, url, ep)
-                PartyState.addChat(ChatLine(who, "📺 $title paylaştı" + (ep?.let { " · $it" } ?: ""), mine = false))
+                PartyState.addChat(ChatLine(who, "📺 $title paylaştı" + (ep?.let { " · $it" } ?: "") +
+                    (Platforms.byUrl(url)?.let { Notifications.noSyncNote(it) } ?: ""), mine = false))
                 Notifications.shared(this, who, title, ep, url)
             }
             else -> engine?.onRemote(m)
@@ -127,9 +176,9 @@ class PartyService : Service() {
         PartyState.addChat(ChatLine(if (ok) "Sen" else "Sen (gitmedi)", t, mine = true))
     }
 
-    /** Netflix'ten Party'ye paylaşılan bağlantıyı odaya gönderir (ShareActivity çağırır). */
+    /** Yayın uygulamasından Party'ye paylaşılan bağlantıyı odaya gönderir (ShareActivity çağırır). */
     fun sendShare(title: String, url: String): Boolean {
-        val ep = engine?.netflix?.episode()?.label
+        val ep = engine?.player?.episode()?.label
         val m = JSONObject().put("type", "wt_open").put("url", url).put("title", title)
         if (ep != null) m.put("ep", ep)
         val ok = client?.send(m) ?: false
@@ -146,7 +195,7 @@ class PartyService : Service() {
         bubble?.update(PartyState.room != null && bubbleEnabled(this) && !Notifications.appVisible)
         val text = buildString {
             append(PartyState.connLabel())
-            if (PartyState.netflixFound && PartyState.conn == Conn.CONNECTED) append(" · ${PartyState.netflixLabel.substringBefore(" ·")}")
+            if (PartyState.playerFound && PartyState.conn == Conn.CONNECTED) append(" · ${PartyState.playerLabel.substringBefore(" ·")}")
         }
         if (text != lastNoticeText) {
             lastNoticeText = text
@@ -160,6 +209,8 @@ class PartyService : Service() {
     private fun stopSession() {
         PartyState.removeListener(stateListener)
         bubble?.removeAll()
+        voice?.stop(); voice = null
+        PartyState.micOn = false
         client?.stop(); client = null
         engine?.stop(); engine = null
     }
@@ -184,6 +235,13 @@ class PartyService : Service() {
         const val EXTRA_NAME = "name"
 
         @Volatile var current: PartyService? = null
+
+        fun micGranted(ctx: Context) =
+            ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        /** "open" = hep açık + düğmeyle kapat, "ptt" = basılı tut konuş. */
+        fun voiceMode(ctx: Context): String =
+            ctx.getSharedPreferences("party", Context.MODE_PRIVATE).getString("voiceMode", "open") ?: "open"
 
         fun bubbleEnabled(ctx: Context) =
             ctx.getSharedPreferences("party", Context.MODE_PRIVATE).getBoolean("bubble", true)

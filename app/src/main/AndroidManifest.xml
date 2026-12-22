@@ -5,16 +5,25 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <!-- Netflix üstünde sohbet baloncuğu -->
+    <!-- Sesli konuşma (isteğe bağlı; ilk kullanımda sorulur) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Video uygulamasının üstünde sohbet baloncuğu -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- Netflix uygulamasını açabilmek için (Android 11+ paket görünürlüğü) -->
+    <!-- Android 11+ paket görünürlüğü: yayın uygulamalarını açmak ve adlarını göstermek için
+         (başlatıcıda görünen uygulamalar; tüm paketleri değil) -->
     <queries>
         <package android:name="com.netflix.mediaclient" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
         android:allowBackup="false"
+        android:allowAudioPlaybackCapture="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.Party">
@@ -44,7 +53,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Netflix'te Paylaş → Party: bağlantıyı odaya gönderir, arayüzü yok -->
+        <!-- Yayın uygulamasında Paylaş → Party: bağlantıyı odaya gönderir, arayüzü yok -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"
@@ -59,17 +68,17 @@
             </intent-filter>
         </activity>
 
-        <!-- Odada olunduğu sürece: röle bağlantısı + Netflix senkronu -->
+        <!-- Odada olunduğu sürece: röle bağlantısı + oynatıcı senkronu -->
         <service
             android:name=".PartyService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Watch-party playback sync between two devices" />
         </service>
 
-        <!-- Yalnızca Netflix uygulamasının medya oturumunu görebilmek için -->
+        <!-- Video uygulamalarının medya oturumunu görebilmek için (bildirim içeriği okunmaz) -->
         <service
             android:name=".PartyListener"
             android:exported="true"
