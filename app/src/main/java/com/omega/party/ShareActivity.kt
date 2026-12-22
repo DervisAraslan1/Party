@@ -21,6 +21,7 @@ class ShareActivity : Activity() {
         if (i?.action != Intent.ACTION_SEND) return
         val text = i.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         val subject = i.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+        YouTube.videoId(text)?.let { shareYoutube(it); return }
         val url = URL_RE.find(text)?.value?.trimEnd('.', ',', ')', '"', '”')
         if (url == null || !Platforms.isAllowedUrl(url)) {
             toast("Desteklenen bir video bağlantısı bulunamadı"); return
@@ -30,6 +31,16 @@ class ShareActivity : Activity() {
         if (PartyState.others.isEmpty()) { toast("Odada henüz kimse yok"); return }
         val title = titleFrom(text, subject, url)
         if (svc.sendShare(title, url)) toast("Odaya gönderildi: $title") else toast("Gönderilemedi, bağlantı yok")
+    }
+
+    /** YouTube'da Paylaş → Party: video odada açılır, izleme sayfası Chrome'da açılır. */
+    private fun shareYoutube(id: String) {
+        val svc = PartyService.current
+        val room = PartyState.room
+        if (room == null || svc == null) { toast("Önce Party'de bir odaya gir"); return }
+        if (!svc.sendYoutube(id)) { toast("Gönderilemedi, bağlantı yok"); return }
+        toast("Odada açıldı, odadakilere Katıl bildirimi gitti")
+        YouTube.openPlayer(this, room)
     }
 
     /** Tırnak içindeki ad → konu satırı → bağlantıdan önceki metin. */

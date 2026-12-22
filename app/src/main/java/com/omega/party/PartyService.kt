@@ -111,14 +111,15 @@ class PartyService : Service() {
             "joined" -> {
                 PartyState.conn = Conn.CONNECTED
                 PartyState.wasConnected = true
-                PartyState.hostId = m.optString("host")
+                PartyState.hostId = PartyState.person(m.optString("host"))
                 PartyState.peers = peers(m.optJSONArray("peers"))
+                PartyState.yt = ytVideo(m.optJSONObject("yt"))
                 PartyState.changed()
                 // yeniden bağlanınca açık mikrofonu karşıya tekrar bildir
                 if (PartyState.micOn) client?.send(JSONObject().put("type", "voice").put("on", true))
             }
             "peer_join" -> {
-                PartyState.hostId = m.optString("host")
+                PartyState.hostId = PartyState.person(m.optString("host"))
                 PartyState.peers = peers(m.optJSONArray("peers"))
                 PartyState.syncLabel = "${m.optString("name")} katıldı"
                 PartyState.changed()
@@ -127,7 +128,7 @@ class PartyService : Service() {
                 android.os.Handler(mainLooper).postDelayed({ engine?.sendSyncNow() }, 1200)
             }
             "peer_leave" -> {
-                PartyState.hostId = m.optString("host")
+                PartyState.hostId = PartyState.person(m.optString("host"))
                 PartyState.peers = peers(m.optJSONArray("peers"))
                 PartyState.syncLabel = "${m.optString("name")} ayrıldı"
                 PartyState.micPeers = PartyState.micPeers - m.optString("id")
@@ -137,6 +138,7 @@ class PartyService : Service() {
                 PartyState.syncLabel = when (m.optString("reason")) {
                     "room_full" -> "Oda dolu"
                     "busy" -> "Sunucu meşgul"
+                    "bad_video" -> "Bu bir YouTube video bağlantısı değil"
                     else -> "Sunucu hatası: ${m.optString("reason")}"
                 }
                 PartyState.changed()
@@ -145,6 +147,10 @@ class PartyService : Service() {
                 val text = m.optString("text").take(500)
                 if (text.isBlank()) return
                 val who = m.optString("name", "?")
+                // kendi tarayıcı sayfamızdan yazdıklarımız: bizim mesajımız, bildirim yok
+                if (PartyState.person(m.optString("from")) == PartyState.myId) {
+                    PartyState.addChat(ChatLine("Sen", text, mine = true)); return
+                }
                 PartyState.addChat(ChatLine(who, text, mine = false))
                 // baloncuk görünüyorsa önizlemeyi o gösterir; sistem bildirimi gereksiz
                 if (bubble?.showing != true) Notifications.chat(this, who, text)
@@ -165,6 +171,28 @@ class PartyService : Service() {
                     (Platforms.byUrl(url)?.let { Notifications.noSyncNote(it) } ?: ""), mine = false))
                 Notifications.shared(this, who, title, ep, url)
             }
+            "yt_open" -> {
+                val v = ytVideo(m.optJSONObject("yt")) ?: return
+                PartyState.yt = v
+                val mine = PartyState.person(m.optString("from")) == PartyState.myId
+                val title = v.title ?: "YouTube videosu"
+                PartyState.addChat(ChatLine(if (mine) "Sen" else v.ownerName, "▶ YouTube: $title", mine = mine))
+                if (!mine) Notifications.youtube(this, v.ownerName, title, PartyState.room ?: return)
+            }
+            "yt_state" -> {
+                val v = ytVideo(m.optJSONObject("yt")) ?: return
+                val before = PartyState.yt
+                PartyState.yt = v
+                if (m.optBoolean("ownerChanged") && before?.ownerId != v.ownerId) {
+                    PartyState.syncLabel = if (v.ownerId == PartyState.myId) "YouTube kontrolü sende" else "YouTube kontrolü ${v.ownerName}'de"
+                }
+                PartyState.changed()
+            }
+            "yt_close" -> {
+                PartyState.yt = null
+                Notifications.cancelYoutube(this)
+                PartyState.changed()
+            }
             else -> engine?.onRemote(m)
         }
     }
@@ -174,6 +202,16 @@ class PartyService : Service() {
         if (t.isEmpty()) return
         val ok = client?.send(JSONObject().put("type", "chat").put("text", t)) ?: false
         PartyState.addChat(ChatLine(if (ok) "Sen" else "Sen (gitmedi)", t, mine = true))
+    }
+
+    /** YouTube videosunu odada açar; herkese "Katıl" bildirimi gider, kontrol bizde olur. */
+    fun sendYoutube(videoId: String): Boolean =
+        client?.send(JSONObject().put("type", "yt_open").put("videoId", videoId)) ?: false
+
+    private fun ytVideo(o: JSONObject?): YtVideo? {
+        if (o == null) return null
+        val id = o.optString("videoId").takeIf { it.isNotEmpty() } ?: return null
+        return YtVideo(id, o.optString("title").take(120).ifBlank { null }, o.optString("owner"), o.optString("ownerName", "?"))
     }
 
     /** Yayın uygulamasından Party'ye paylaşılan bağlantıyı odaya gönderir (ShareActivity çağırır). */
@@ -188,7 +226,10 @@ class PartyService : Service() {
 
     private fun peers(a: JSONArray?): List<Peer> {
         if (a == null) return emptyList()
-        return (0 until a.length()).map { a.getJSONObject(it) }.map { Peer(it.optString("id"), it.optString("name")) }
+        // aynı kişinin uygulaması ve tarayıcı sayfası tek kişi sayılır
+        return (0 until a.length()).map { a.getJSONObject(it) }
+            .map { Peer(PartyState.person(it.optString("id")), it.optString("name")) }
+            .distinctBy { it.id }
     }
 
     private val stateListener: () -> Unit = {

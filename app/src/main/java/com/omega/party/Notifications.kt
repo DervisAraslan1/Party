@@ -14,6 +14,7 @@ object Notifications {
     private const val ID_EPISODE = 2
     private const val ID_CHAT = 3
     private const val ID_SHARE = 4
+    private const val ID_YT = 5
 
     /** Uygulama ekranı önde mi (önde ise sohbet bildirimi gösterilmez). */
     @Volatile var appVisible = false
@@ -94,6 +95,22 @@ object Notifications {
             .addAction(Notification.Action.Builder(null, "Aç", open).build())
             .build())
     }
+
+    /** "X YouTube'da bir video açtı" + Katıl: izleme sayfası Chrome'da açılır. */
+    fun youtube(ctx: Context, who: String, title: String, room: String) {
+        val open = PendingIntent.getActivity(ctx, 4, YouTube.playerIntent(ctx, room),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        notify(ctx, ID_YT, Notification.Builder(ctx, CH_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_party)
+            .setContentTitle("$who YouTube'da video açtı")
+            .setContentText("$title · Katıl'a dokun, birlikte izleyin")
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, "Katıl", open).build())
+            .build())
+    }
+
+    fun cancelYoutube(ctx: Context) = ctx.getSystemService(NotificationManager::class.java).cancel(ID_YT)
 
     fun cancelChat(ctx: Context) = ctx.getSystemService(NotificationManager::class.java).cancel(ID_CHAT)
 

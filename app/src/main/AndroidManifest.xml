@@ -19,6 +19,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- YouTube ortak izleme sayfasını Chrome'da açmak için (YouTube oturumu ve Premium orada) -->
+        <package android:name="com.android.chrome" />
     </queries>
 
     <application

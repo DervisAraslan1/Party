@@ -7,10 +7,18 @@ import { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.PORT || 8790);
 const MAX_ROOMS = 2000;
-const MAX_PER_ROOM = 6;
+const MAX_PER_ROOM = 10; // kişi başına uygulama + tarayıcıdaki YouTube sayfası
 const ROOM_RE = /^[A-Z0-9]{4,8}$/;
+const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const YT_OEMBED = process.env.YT_OEMBED !== "0";
+const MAX_POS_MS = 48 * 3600 * 1000;
 
-/** @type {Map<string, {clients: Map<string, any>, host: string|null}>} */
+/**
+ * Oda: istemciler + (varsa) ortak YouTube videosu.
+ * yt: { videoId, title, playing, t (ms), at (sunucu saati ms; t bu andaki konum), owner (kişi kimliği), ownerName }
+ * Bir kişinin uygulaması "ID", tarayıcı sayfası "ID:w" kimliğiyle bağlanır; kişi kimliği ":"den önceki kısım.
+ * @type {Map<string, {clients: Map<string, any>, host: string|null, yt: any}>}
+ */
 const rooms = new Map();
 
 // İndirme sayfası: public/ altındaki birkaç dosya (index.html, simgeler, Party.apk, version.json)
@@ -62,8 +70,21 @@ function serveStatic(req, res) {
   return true;
 }
 
+// YouTube ortak izleme sayfası: /w/KOD → Chrome'da açılır (YouTube oturumu, Premium orada geçerli)
+function serveWatch(req, res) {
+  const m = /^\/w\/([A-Za-z0-9]{4,8})\/?$/.exec((req.url || "").split("?")[0]);
+  if (!m) return false;
+  let html;
+  try { html = fs.readFileSync(path.join(PUBLIC_DIR, "watch.html"), "utf8"); } catch { return false; }
+  const code = m[1].toUpperCase();
+  res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache",
+                       "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin" });
+  res.end(html.replaceAll("{{CODE}}", code));
+  return true;
+}
+
 const server = http.createServer((req, res) => {
-  if (serveStatic(req, res) || serveJoin(req, res)) return;
+  if (serveStatic(req, res) || serveJoin(req, res) || serveWatch(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
@@ -87,7 +108,92 @@ function broadcast(room, obj, exceptId) {
 }
 
 function peerList(room) {
-  return [...room.clients.values()].map((c) => ({ id: c.id, name: c.name }));
+  return [...room.clients.values()].map((c) => ({ id: c.id, name: c.name, kind: c.kind }));
+}
+
+const person = (id) => String(id || "").split(":")[0];
+
+/** Odadaki videonun şu anki görünümü (istemci konumu t + (şimdi - at) ile hesaplar). */
+function ytView(room) {
+  const y = room.yt;
+  if (!y) return null;
+  return { videoId: y.videoId, title: y.title, playing: y.playing, t: y.t, at: y.at, owner: y.owner, ownerName: y.ownerName };
+}
+
+function ytPos(y, now) {
+  return Math.min(MAX_POS_MS, y.playing ? y.t + Math.max(0, now - y.at) : y.t);
+}
+
+async function ytTitle(videoId) {
+  if (!YT_OEMBED) return "";
+  try {
+    const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent("https://www.youtube.com/watch?v=" + videoId)}`,
+                          { signal: AbortSignal.timeout(2500) });
+    if (!r.ok) return "";
+    const j = await r.json();
+    return String(j.title || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120);
+  } catch { return ""; }
+}
+
+function broadcastYt(room, type, extra = {}) {
+  broadcast(room, { type, yt: ytView(room), st: Date.now(), ...extra });
+}
+
+/** Kontrol sahibinin hiçbir bağlantısı kalmadıysa kontrol odanın yöneticisine geçer. */
+function fixOwner(room) {
+  const y = room.yt;
+  if (!y) return false;
+  const alive = [...room.clients.values()];
+  if (alive.some((c) => person(c.id) === y.owner)) return false;
+  const now = Date.now();
+  y.t = ytPos(y, now); y.at = now;
+  const next = room.clients.get(room.host) || alive[0];
+  y.owner = person(next.id); y.ownerName = next.name;
+  return true;
+}
+
+async function onYt(room, client, m) {
+  const now = Date.now();
+  const me = person(client.id);
+  if (m.type === "yt_open") {
+    const videoId = String(m.videoId || "");
+    if (!YT_ID_RE.test(videoId)) { send(client.ws, { type: "error", reason: "bad_video" }); return; }
+    room.yt = { videoId, title: "", playing: false, t: 0, at: now, owner: me, ownerName: client.name };
+    const title = await ytTitle(videoId);
+    if (room.yt && room.yt.videoId === videoId && rooms.get(client.room) === room) room.yt.title = title;
+    if (!room.yt || room.yt.videoId !== videoId) return;
+    broadcastYt(room, "yt_open", { from: client.id, name: client.name });
+    return;
+  }
+  const y = room.yt;
+  if (!y) return;
+  if (m.type === "yt_state") {
+    if (me !== y.owner) { send(client.ws, { type: "yt_state", yt: ytView(room), st: now }); return; } // kontrol başkasında: geri sar
+    if (typeof m.videoId === "string" && m.videoId !== y.videoId) return; // eski videodan kalan olay
+    const playing = !!m.playing;
+    let t = Number(m.t);
+    if (!Number.isFinite(t)) return;
+    const sentAt = Number(m.sentAt);
+    if (playing && Number.isFinite(sentAt)) t += Math.min(5000, Math.max(0, now - sentAt)); // yoldaki süre
+    y.playing = playing; y.t = Math.min(MAX_POS_MS, Math.max(0, t)); y.at = now;
+    broadcast(room, { type: "yt_state", yt: ytView(room), st: now, from: client.id, name: client.name, hb: !!m.hb }, client.id);
+    return;
+  }
+  if (m.type === "yt_owner") {
+    if (me !== y.owner) return;
+    const to = person(m.to);
+    const target = [...room.clients.values()].find((c) => person(c.id) === to);
+    if (!target || to === me) return;
+    y.t = ytPos(y, now); y.at = now;
+    y.owner = to; y.ownerName = target.name;
+    broadcastYt(room, "yt_state", { from: client.id, name: client.name, ownerChanged: true });
+    return;
+  }
+  if (m.type === "yt_close") {
+    if (me !== y.owner) return;
+    room.yt = null;
+    broadcast(room, { type: "yt_close", from: client.id, name: client.name, st: now });
+  }
 }
 
 function leave(client) {
@@ -98,10 +204,11 @@ function leave(client) {
   if (room.clients.size === 0) { rooms.delete(client.room); return; }
   if (room.host === client.id) room.host = room.clients.keys().next().value;
   broadcast(room, { type: "peer_leave", id: client.id, name: client.name, host: room.host, peers: peerList(room) });
+  if (fixOwner(room)) broadcastYt(room, "yt_state", { ownerChanged: true });
 }
 
 wss.on("connection", (ws) => {
-  const client = { ws, id: null, name: "?", room: null };
+  const client = { ws, id: null, name: "?", room: null, kind: "app" };
   ws._partyAlive = true;
   ws.on("pong", () => { ws._partyAlive = true; });
 
@@ -132,7 +239,7 @@ wss.on("connection", (ws) => {
       let room = rooms.get(code);
       if (!room) {
         if (rooms.size >= MAX_ROOMS) { send(ws, { type: "error", reason: "busy" }); return; }
-        room = { clients: new Map(), host: null };
+        room = { clients: new Map(), host: null, yt: null };
         rooms.set(code, room);
       }
       const old = room.clients.get(id);
@@ -140,11 +247,12 @@ wss.on("connection", (ws) => {
       if (client.room) leave(client);
       client.id = id;
       client.name = String(m.name || "?").trim().slice(0, 24) || "?";
+      client.kind = m.kind === "web" ? "web" : "app";
       client.room = code;
       room.clients.set(id, client);
       if (old && old.ws !== ws) { old.room = null; try { old.ws.close(4000, "replaced"); } catch {} }
       if (!room.host || !room.clients.has(room.host)) room.host = id;
-      send(ws, { type: "joined", room: code, you: id, host: room.host, peers: peerList(room), s: now });
+      send(ws, { type: "joined", room: code, you: id, host: room.host, peers: peerList(room), s: now, yt: ytView(room) });
       if (!old) broadcast(room, { type: "peer_join", id, name: client.name, host: room.host, peers: peerList(room) }, id);
       return;
     }
@@ -152,6 +260,7 @@ wss.on("connection", (ws) => {
     // Geri kalan her şey (wt_*, chat, ep): odadaki diğerlerine aynen, gönderen + sunucu zamanıyla
     const room = client.room && rooms.get(client.room);
     if (!room) return;
+    if (/^yt_(open|state|owner|close)$/.test(m.type)) { onYt(room, client, m).catch(() => {}); return; }
     if (!/^(wt_[a-z]+|chat|ep|voice)$/.test(m.type)) return;
     m.from = client.id;
     m.name = client.name;

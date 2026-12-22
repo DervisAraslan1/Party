@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "main": "main.js",
-  "scripts": { "start": "node main.js" },
+  "scripts": { "start": "node main.js", "test": "node --test test/*.test.js" },
   "dependencies": { "ws": "^8.18.0" }
 }
