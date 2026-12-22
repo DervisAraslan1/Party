@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Party · YouTube · {{CODE}}</title>
+<meta name="theme-color" content="#0E0B16">
+<link rel="icon" href="/favicon.png" type="image/png">
+<meta property="og:title" content="Party'de birlikte YouTube izleyelim 🍿">
+<meta property="og:description" content="Oda {{CODE}} · YouTube'u aynı anda izle">
+<meta property="og:image" content="https://party.voidsoft.com.tr/icon.png">
+<style>
+  :root { --bg:#0E0B16; --card:#1A1526; --field:#2A2238; --muted:#9A90AE; --accent:#8B5CF6; --pink:#FF2D55;
+          --green:#4ADE80; --amber:#FBBF24; --mine:#A78BFA; --theirs:#FF7A93; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { background: var(--bg); color: #fff; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height: 100vh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 12px; display: grid; gap: 12px; }
+  @media (min-width: 900px) { .wrap { grid-template-columns: 1fr 340px; align-items: start; padding: 20px; } }
+  header { display: flex; align-items: center; gap: 10px; }
+  header img { width: 34px; height: 34px; }
+  header .t { font-weight: 800; font-size: 18px; }
+  header .code { font: 700 14px ui-monospace, Menlo, Consolas, monospace; letter-spacing: .12em; color: var(--muted); }
+  #conn { margin-left: auto; font-size: 13px; color: var(--amber); }
+  #conn.ok { color: var(--green); }
+  .stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 14px; overflow: hidden; }
+  .stage iframe, #player { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .cover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center;
+           text-align: center; padding: 20px; background: rgba(14,11,22,.92); z-index: 2; }
+  .cover[hidden] { display: none; }
+  .cover p { color: var(--muted); max-width: 420px; }
+  .card { background: var(--card); border-radius: 16px; padding: 14px; }
+  .card h2 { font-size: 12px; letter-spacing: .1em; color: var(--accent); text-transform: uppercase; margin-bottom: 8px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--muted); font-size: 13px; }
+  #vtitle { font-weight: 700; font-size: 16px; margin-top: 10px; word-break: break-word; }
+  #status { margin-top: 4px; }
+  input, select { flex: 1; min-width: 0; background: var(--field); color: #fff; border: 0; border-radius: 12px; padding: 12px 14px; font: inherit; }
+  input::placeholder { color: var(--muted); }
+  button { border: 0; border-radius: 12px; padding: 12px 16px; font: 700 15px system-ui, sans-serif; color: #fff;
+           background: var(--field); cursor: pointer; }
+  button.primary { background: linear-gradient(90deg, var(--pink), var(--accent)); }
+  button.big { padding: 16px 28px; font-size: 18px; border-radius: 16px; }
+  button:disabled { opacity: .5; }
+  #log { height: 220px; overflow-y: auto; margin-bottom: 8px; font-size: 14px; }
+  #log div { padding: 2px 0; word-break: break-word; }
+  #log b { margin-right: 6px; }
+  .side { display: grid; gap: 12px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <main>
+    <header>
+      <img src="/icon.png" alt="">
+      <div><div class="t">Party · YouTube</div><div class="code">ODA {{CODE}}</div></div>
+      <div id="conn">○ Bağlanıyor…</div>
+    </header>
+
+    <div class="stage" style="margin-top:12px">
+      <div id="player"></div>
+      <div class="cover" id="nameCover" hidden>
+        <b style="font-size:20px">Adın ne?</b>
+        <div class="row" style="width:100%;max-width:360px">
+          <input id="nameInput" maxlength="24" placeholder="Adın" autocomplete="nickname">
+          <button class="primary" id="nameBtn">Tamam</button>
+        </div>
+      </div>
+      <div class="cover" id="startCover" hidden>
+        <button class="primary big" id="startBtn">▶ Katıl ve izle</button>
+        <p id="startHint">Video oda ile aynı yerden başlar.</p>
+      </div>
+      <div class="cover" id="emptyCover">
+        <b style="font-size:18px">Henüz video yok</b>
+        <p>Party uygulamasında ya da aşağıda bir YouTube linki yapıştır, odadaki herkeste açılsın.</p>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <div id="vtitle"></div>
+      <div id="status" class="muted">-</div>
+      <div class="row" style="margin-top:10px">
+        <input id="linkInput" placeholder="YouTube linkini yapıştır" inputmode="url" autocomplete="off">
+        <button class="primary" id="linkBtn">Aç</button>
+      </div>
+      <div class="row" style="margin-top:8px" id="ownerRow" hidden>
+        <select id="ownerSel"></select>
+        <button id="ownerBtn">Kontrolü ver</button>
+      </div>
+    </div>
+  </main>
+
+  <aside class="side">
+    <div class="card">
+      <h2>Kişiler</h2>
+      <div id="people" class="muted">-</div>
+    </div>
+    <div class="card">
+      <h2>Sohbet</h2>
+      <div id="log"><div class="muted">Henüz mesaj yok</div></div>
+      <div class="row">
+        <input id="chatInput" maxlength="500" placeholder="Mesaj yaz" enterkeyhint="send">
+        <button class="primary" id="chatBtn">Gönder</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+"use strict";
+const CODE = "{{CODE}}";
+const YT_ID = /^[A-Za-z0-9_-]{11}$/;
+const DRIFT_FIX = 1000;      // izleyen: oda konumundan bu kadar uzaksa sar
+const SEEK_DETECT = 2000;    // kontrol sahibi: kendi konumu beklenenden bu kadar saparsa (sardı/takıldı) bildir
+const HEARTBEAT = 5000;      // kontrol sahibi durumu bu sıklıkta tazeler
+const SUPPRESS = 1500;       // uzak komut uygulanırken oynatıcı olaylarını yerel sanma
+
+// --- Kimlik: uygulamadan gelince #u=<uygulama kimliği>&n=<ad>; kendi uygulamanla aynı kişi sayılırsın
+const hash = new URLSearchParams(location.hash.slice(1));
+const cleanId = (s) => String(s || "").replace(/[^A-Za-z0-9-]/g, "").slice(0, 36);
+let me = cleanId(hash.get("u")) || cleanId(localStorage.getItem("partyId"));
+if (!me) me = cleanId(crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36));
+localStorage.setItem("partyId", me);
+let myName = (hash.get("n") || localStorage.getItem("partyName") || "").trim().slice(0, 24);
+if (myName) localStorage.setItem("partyName", myName);
+if (location.hash) history.replaceState(null, "", location.pathname);
+const clientId = me + ":w";
+const person = (id) => String(id || "").split(":")[0];
+
+const $ = (id) => document.getElementById(id);
+
+// --- Bağlantı ve sunucu saati
+let ws = null, attempt = 0, offset = 0, samples = [], connected = false;
+const serverNow = () => Date.now() + offset;
+
+function send(obj) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; } return false; }
+
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  const sock = ws;
+  sock.onopen = () => {
+    attempt = 0; samples = [];
+    sock.send(JSON.stringify({ type: "hello", room: CODE, clientId, name: myName, kind: "web" }));
+    ping(); setTimeout(ping, 400); setTimeout(ping, 900);
+  };
+  sock.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } onMessage(m); };
+  sock.onclose = () => {
+    if (sock !== ws) return;
+    connected = false; renderConn();
+    setTimeout(connect, Math.min(15000, 1000 * 2 ** Math.min(attempt++, 4)));
+  };
+}
+function ping() { send({ type: "ping", c: Date.now() }); }
+setInterval(ping, 15000);
+
+function onPong(m) {
+  const now = Date.now(), rtt = now - m.c;
+  if (rtt < 0 || rtt > 10000) return;
+  samples.push([rtt, m.s + rtt / 2 - now]);
+  if (samples.length > 8) samples.shift();
+  offset = samples.reduce((a, b) => (b[0] < a[0] ? b : a))[1];
+}
+
+// --- Oda durumu
+let yt = null;          // sunucudaki video durumu
+let peers = [];
+const isOwner = () => !!yt && yt.owner === me;
+const roomPos = () => (!yt ? 0 : yt.playing ? yt.t + Math.max(0, serverNow() - yt.at) : yt.t);
+
+function onMessage(m) {
+  switch (m.type) {
+    case "pong": onPong(m); return;
+    case "joined":
+      connected = true; peers = m.peers || [];
+      setYt(m.yt, false); renderConn(); renderPeople(); return;
+    case "peer_join": case "peer_leave":
+      peers = m.peers || []; renderPeople();
+      if (m.type === "peer_join" && person(m.id) !== me) sys(`${m.name} katıldı`);
+      return;
+    case "yt_open":
+      setYt(m.yt, true);
+      sys(person(m.from) === me ? "Videoyu açtın" : `${m.name} video açtı${m.yt && m.yt.title ? ": " + m.yt.title : ""}`);
+      return;
+    case "yt_state": {
+      const prevOwner = yt && yt.owner;
+      setYt(m.yt, false);
+      if (m.ownerChanged && yt && yt.owner !== prevOwner) sys(yt.owner === me ? "Kontrol sende" : `Kontrol artık ${yt.ownerName}'de`);
+      return;
+    }
+    case "yt_close": setYt(null, false); sys(`${m.name} videoyu kapattı`); return;
+    case "chat": addChat(m.name, String(m.text || "").slice(0, 500), person(m.from) === me); return;
+    case "error":
+      if (m.reason === "bad_video") status("Bu bir YouTube video bağlantısı değil");
+      else if (m.reason === "room_full") status("Oda dolu");
+      else status("Sunucu hatası: " + m.reason);
+      return;
+  }
+}
+
+function setYt(next, opened) {
+  const prev = yt;
+  yt = next;
+  renderVideo();
+  if (!yt) { if (player && playerReady) player.stopVideo(); return; }
+  if (!player) { createPlayer(); return; }
+  if (!playerReady) return;
+  if (!prev || prev.videoId !== yt.videoId || opened) { loadCurrent(); return; }
+  if (started) applyRoom();
+}
+
+// --- YouTube oynatıcı
+let player = null, playerReady = false, apiReady = false, started = false;
+let loadedId = null, suppressUntil = 0, lastFix = 0;
+
+window.onYouTubeIframeAPIReady = () => { apiReady = true; if (yt) createPlayer(); };
+
+function createPlayer() {
+  if (!apiReady || player || !yt) return;
+  loadedId = yt.videoId;
+  player = new YT.Player("player", {
+    videoId: yt.videoId,
+    playerVars: { playsinline: 1, rel: 0, modestbranding: 1, origin: location.origin, start: Math.floor(roomPos() / 1000) },
+    events: {
+      onReady: () => { playerReady = true; if (started) applyRoom(); },
+      onStateChange: onPlayerState,
+      onError: (e) => {
+        const why = { 2: "Video bağlantısı hatalı", 5: "Tarayıcı bu videoyu oynatamıyor", 100: "Video bulunamadı ya da kaldırılmış",
+                      101: "Bu video başka sitelerde oynatılmaya kapalı", 150: "Bu video başka sitelerde oynatılmaya kapalı" }[e.data];
+        status(why || "Oynatıcı hatası " + e.data);
+      },
+    },
+  });
+}
+
+function loadCurrent() {
+  loadedId = yt.videoId;
+  suppress();
+  const opts = { videoId: yt.videoId, startSeconds: roomPos() / 1000 };
+  if (started && yt.playing) player.loadVideoById(opts); else player.cueVideoById(opts);
+}
+
+function suppress() { suppressUntil = Date.now() + SUPPRESS; }
+
+/** Oynatıcıyı odanın durumuna getirir (kayma, oynat/duraklat). */
+function applyRoom(force) {
+  if (!player || !playerReady || !yt || !started) return;
+  if (loadedId !== yt.videoId) { loadCurrent(); return; }
+  const st = player.getPlayerState();
+  const cur = player.getCurrentTime() * 1000;
+  const target = roomPos();
+  const drift = cur - target;
+  const now = Date.now();
+  const canFix = force || now - lastFix > 3000 || st === YT.PlayerState.CUED;
+  if (Math.abs(drift) > DRIFT_FIX && canFix) {
+    suppress(); lastFix = now;
+    player.seekTo(target / 1000, true);
+  }
+  if (yt.playing && st !== YT.PlayerState.PLAYING && st !== YT.PlayerState.BUFFERING) { suppress(); player.playVideo(); }
+  if (!yt.playing && (st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING)) { suppress(); player.pauseVideo(); }
+  renderStatus(drift);
+}
+
+function onPlayerState(e) {
+  if (!started || !yt) return;
+  const S = YT.PlayerState;
+  if (Date.now() < suppressUntil) return;
+  if (isOwner()) {
+    if (e.data === S.PLAYING) report(true);
+    else if (e.data === S.PAUSED) report(false);
+    else if (e.data === S.ENDED) report(false);
+    return;
+  }
+  // kontrol başkasında: izleyen kendi başına duraklatırsa/oynatırsa odaya geri döner
+  if ((e.data === S.PAUSED && yt.playing) || (e.data === S.PLAYING && !yt.playing)) {
+    status(`Kontrol ${yt.ownerName}'de, odayla aynı yere dönülüyor`);
+    setTimeout(() => applyRoom(true), 600);
+  }
+}
+
+/** Kontrol sahibi: kendi oynatıcısının durumunu odaya bildirir. */
+function report(playing, hb) {
+  if (!isOwner() || !playerReady || loadedId !== yt.videoId) return;
+  const t = Math.max(0, player.getCurrentTime() * 1000);
+  const at = serverNow();
+  yt = { ...yt, playing, t, at };
+  send({ type: "yt_state", videoId: yt.videoId, playing, t, sentAt: at, hb: !!hb });
+  renderStatus(0);
+}
+
+function ownerPlaying() {
+  const st = player.getPlayerState(), S = YT.PlayerState;
+  if (st === S.PLAYING) return true;
+  if (st === S.BUFFERING) return yt.playing;
+  return false;
+}
+
+// Her saniye: izleyen kaymayı düzeltir; kontrol sahibi sarmayı/takılmayı algılar
+setInterval(() => {
+  if (!player || !playerReady || !yt || !started || loadedId !== yt.videoId) return;
+  if (isOwner()) {
+    if (Date.now() < suppressUntil) return;
+    const cur = player.getCurrentTime() * 1000;
+    const drift = cur - roomPos();
+    const playing = ownerPlaying();
+    if (Math.abs(drift) > SEEK_DETECT || playing !== yt.playing) report(playing);
+    else renderStatus(0);
+  } else applyRoom(false);
+}, 1000);
+
+setInterval(() => { if (isOwner() && started && playerReady && yt) report(ownerPlaying(), true); }, HEARTBEAT);
+
+// --- Arayüz
+function renderConn() {
+  $("conn").textContent = connected ? "● Bağlı" : "○ Bağlanıyor…";
+  $("conn").className = connected ? "ok" : "";
+}
+
+function renderPeople() {
+  const seen = new Map();
+  for (const p of peers) if (!seen.has(person(p.id))) seen.set(person(p.id), p.name);
+  const names = [...seen].map(([id, n]) => (id === me ? "Sen" : n) + (yt && yt.owner === id ? " (kontrol)" : ""));
+  $("people").textContent = names.join(", ") || "-";
+  const others = [...seen].filter(([id]) => id !== me);
+  const sel = $("ownerSel");
+  sel.replaceChildren(...others.map(([id, n]) => { const o = document.createElement("option"); o.value = id; o.textContent = n; return o; }));
+  $("ownerRow").hidden = !isOwner() || others.length === 0;
+}
+
+function renderVideo() {
+  $("emptyCover").hidden = !!yt || !myName;
+  $("nameCover").hidden = !!myName;
+  $("startCover").hidden = !yt || started || !myName;
+  $("vtitle").textContent = yt ? (yt.title || "YouTube videosu") : "";
+  if (!yt) status("Video bekleniyor");
+  else if (!started) status(isOwner() ? "Videoyu sen açtın, kontrol sende" : `${yt.ownerName} açtı, kontrol onda`);
+  else if (isOwner() && !yt.playing) status("Kontrol sende · oynatmak için videoya dokun");
+  renderPeople();
+}
+
+function renderStatus(drift) {
+  if (!yt || !started) return;
+  if (isOwner()) status(`Kontrol sende · ${yt.playing ? "oynuyor" : "duraklatıldı"}`);
+  else status(`Kontrol ${yt.ownerName}'de · ${yt.playing ? "oynuyor" : "duraklatıldı"} · fark ${(drift / 1000).toFixed(1)} sn`);
+}
+
+function status(s) { $("status").textContent = s; }
+
+function addChat(name, text, mine) {
+  const log = $("log");
+  if (log.firstElementChild && log.firstElementChild.classList.contains("muted") && log.children.length === 1) log.replaceChildren();
+  const d = document.createElement("div");
+  const b = document.createElement("b");
+  b.textContent = mine ? "Sen" : name;
+  b.style.color = mine ? "var(--mine)" : "var(--theirs)";
+  d.append(b, document.createTextNode(text));
+  log.append(d);
+  while (log.children.length > 200) log.firstElementChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+
+function sys(text) {
+  const log = $("log");
+  if (log.firstElementChild && log.firstElementChild.classList.contains("muted") && log.children.length === 1) log.replaceChildren();
+  const d = document.createElement("div");
+  d.className = "muted"; d.textContent = text;
+  log.append(d); log.scrollTop = log.scrollHeight;
+}
+
+function parseYt(s) {
+  s = String(s || "").trim();
+  if (YT_ID.test(s)) return s;
+  const m = /https?:\/\/\S+/.exec(s);
+  let u; try { u = new URL(m ? m[0] : s); } catch { return null; }
+  const h = u.hostname.toLowerCase().replace(/^(www|m|music)\./, "");
+  let id = null;
+  if (h === "youtu.be") id = u.pathname.split("/")[1];
+  else if (h === "youtube.com" || h === "youtube-nocookie.com") {
+    id = u.searchParams.get("v");
+    if (!id) { const p = /^\/(shorts|live|embed|v)\/([^/?#]+)/.exec(u.pathname); id = p && p[2]; }
+  }
+  return id && YT_ID.test(id) ? id : null;
+}
+
+$("linkBtn").onclick = () => {
+  const id = parseYt($("linkInput").value);
+  if (!id) { status("Bu bir YouTube video bağlantısı değil"); return; }
+  if (!send({ type: "yt_open", videoId: id })) { status("Bağlantı yok, tekrar dene"); return; }
+  $("linkInput").value = "";
+  started = true;   // açan kişi düğmeye bastı: oynatma izni var
+  status("Açılıyor…");
+};
+$("linkInput").onkeydown = (e) => { if (e.key === "Enter") $("linkBtn").click(); };
+
+$("startBtn").onclick = () => {
+  started = true;
+  renderVideo();
+  if (player && playerReady) {
+    if (yt.playing) { suppress(); player.seekTo(roomPos() / 1000, true); player.playVideo(); }
+    applyRoom(true);
+  }
+};
+
+$("ownerBtn").onclick = () => { const to = $("ownerSel").value; if (to) send({ type: "yt_owner", to }); };
+
+function sendChat() {
+  const t = $("chatInput").value.trim().slice(0, 500);
+  if (!t) return;
+  if (send({ type: "chat", text: t })) addChat("Sen", t, true); else addChat("Sen (gitmedi)", t, true);
+  $("chatInput").value = "";
+}
+$("chatBtn").onclick = sendChat;
+$("chatInput").onkeydown = (e) => { if (e.key === "Enter") sendChat(); };
+
+function setName() {
+  const n = $("nameInput").value.trim().slice(0, 24);
+  if (!n) return;
+  myName = n; localStorage.setItem("partyName", n);
+  renderVideo();
+  connect();
+}
+$("nameBtn").onclick = setName;
+$("nameInput").onkeydown = (e) => { if (e.key === "Enter") setName(); };
+
+renderVideo();
+if (myName) connect();
+
+const tag = document.createElement("script");
+tag.src = "https://www.youtube.com/iframe_api";
+document.head.append(tag);
+</script>
+</body>
+</html>

@@ -65,6 +65,11 @@ class MainActivity : Activity() {
     private lateinit var bubbleBtn: Button
     private lateinit var shareBtn: Button
 
+    // YouTube
+    private lateinit var ytText: TextView
+    private lateinit var ytJoinBtn: Button
+    private lateinit var ytInput: EditText
+
     // Sohbet
     private lateinit var chatCard: LinearLayout
     private lateinit var chatLog: TextView
@@ -123,7 +128,8 @@ class MainActivity : Activity() {
         codeInput.setText(code)
         val name = nameInput.text.toString().trim()
         if (name.isEmpty()) { toast("Adını yaz, sonra Katıl'a bas"); nameInput.requestFocus(); return }
-        if (!NetflixController.hasAccess(this)) { toast("Önce kurulumdaki 1. adımı tamamla, sonra Katıl'a bas"); return }
+        PartyState.myName = name
+        ready()
         PartyService.join(this, code, name)
         render()
     }
@@ -154,8 +160,9 @@ class MainActivity : Activity() {
         return n
     }
 
+    /** Netflix senkronu için izin gerekir; YouTube için gerekmez, o yüzden yalnızca hatırlatır. */
     private fun ready(): Boolean {
-        if (!NetflixController.hasAccess(this)) { toast("Önce 1. adım: Netflix erişim izni"); return false }
+        if (!NetflixController.hasAccess(this)) toast("Netflix senkronu için kurulumdaki 1. adımı da tamamla")
         return true
     }
 
@@ -180,6 +187,23 @@ class MainActivity : Activity() {
         val text = "Party'de birlikte izleyelim 🍿\nhttps://party.voidsoft.com.tr/j/$code\n(Oda kodu: $code)"
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, text), "Davet gönder"))
+    }
+
+    /** Yapıştırılan YouTube linkini odada açar ve izleme sayfasını Chrome'da açar (kontrol sende). */
+    private fun openYoutube() {
+        val id = YouTube.videoId(ytInput.text.toString())
+        if (id == null) { toast("YouTube video linki bulunamadı"); return }
+        val svc = PartyService.current
+        val room = PartyState.room
+        if (svc == null || room == null) { toast("Odada değilsin"); return }
+        if (!svc.sendYoutube(id)) { toast("Gönderilemedi, bağlantı yok"); return }
+        ytInput.setText("")
+        if (!YouTube.openPlayer(this, room)) toast("Tarayıcı bulunamadı")
+    }
+
+    private fun joinYoutube() {
+        val room = PartyState.room ?: return
+        if (!YouTube.openPlayer(this, room)) toast("Tarayıcı bulunamadı")
     }
 
     private fun openNetflix() {
@@ -282,6 +306,14 @@ class MainActivity : Activity() {
         val s = PartyState.shared
         shareBtn.visibility = if (s == null) View.GONE else View.VISIBLE
         if (s != null) shareBtn.text = "▶ ${s.from}: ${s.title}" + (s.episode?.let { " · $it" } ?: "")
+        val yt = PartyState.yt
+        ytText.text = when {
+            yt == null -> "Henüz video yok. Linki yapıştırıp Aç'a bas, odadakilere Katıl düğmesi gider."
+            yt.ownerId == PartyState.myId -> "${yt.title ?: "Video"} · kontrol sende"
+            else -> "${yt.ownerName} açtı: ${yt.title ?: "Video"}"
+        }
+        ytJoinBtn.visibility = if (yt == null) View.GONE else View.VISIBLE
+        ytJoinBtn.text = if (yt?.ownerId == PartyState.myId) "▶ İzleme sayfasını aç (Chrome)" else "▶ Katıl · Chrome'da izle"
         bubbleBtn.text = when {
             !overlay -> "Sohbet baloncuğu: izin gerekli"
             PartyService.bubbleEnabled(this) -> "Sohbet baloncuğu: açık"
@@ -308,7 +340,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
         })
         left.addView(TextView(this).apply {
-            text = "Netflix'i birlikte, aynı anda izleyin"
+            text = "Netflix ve YouTube'u birlikte, aynı anda izleyin"
             textSize = 15f
             setTextColor(MUTED)
             setPadding(0, px(2), 0, px(18))
@@ -366,11 +398,22 @@ class MainActivity : Activity() {
         roomCard.addView(actions, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = px(10) })
         button(actions, "Netflix'i aç", primary = true, weight = 1f) { openNetflix() }
         button(actions, "Davet et", primary = false, weight = 1f) { invite() }
+        ytText = labeled(roomCard, "YouTube")
+        ytJoinBtn = button(roomCard, "", primary = true) { joinYoutube() }
+        val ytRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        roomCard.addView(ytRow, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = px(4) })
+        ytInput = input(ytRow, "YouTube linkini yapıştır", "", weight = 1f).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_GO) { openYoutube(); true } else false }
+        }
+        button(ytRow, "Aç", primary = true) { openYoutube() }
         bubbleBtn = button(roomCard, "", primary = false) { toggleBubble() }
         button(roomCard, "Odadan ayrıl", primary = false) { PartyService.leave(this) }
         hint(roomCard, "Netflix'te aynı bölümü açın. Biriniz oynatınca, duraklatınca ya da sarınca diğerinde de olur. " +
             "Netflix açıkken sohbet ekranın kenarındaki baloncukta. Diziyi karşıya göndermek için Netflix'te dizinin " +
-            "sayfasında Paylaş → Party.")
+            "sayfasında Paylaş → Party. YouTube için linki yapıştır ya da YouTube'da Paylaş → Party: video herkeste " +
+            "Chrome'da açılır, kendi YouTube hesabınla izlersin (Premium'un varsa reklamsız).")
 
         // Sohbet
         val right = if (wide) LinearLayout(this).apply {

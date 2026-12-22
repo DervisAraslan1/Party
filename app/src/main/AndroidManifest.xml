@@ -11,6 +11,8 @@
     <!-- Netflix uygulamasını açabilmek için (Android 11+ paket görünürlüğü) -->
     <queries>
         <package android:name="com.netflix.mediaclient" />
+        <!-- YouTube ortak izleme sayfasını Chrome'da açmak için (YouTube oturumu ve Premium orada) -->
+        <package android:name="com.android.chrome" />
     </queries>
 
     <application
@@ -44,7 +46,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Netflix'te Paylaş → Party: bağlantıyı odaya gönderir, arayüzü yok -->
+        <!-- Netflix'te ya da YouTube'da Paylaş → Party: bağlantıyı odaya gönderir, arayüzü yok -->
         <activity
             android:name=".ShareActivity"
             android:exported="true"

@@ -16,6 +16,9 @@ data class Peer(val id: String, val name: String)
 /** Netflix'ten paylaşılan dizi/film: karşı tarafta "Aç" ile Netflix o sayfada açılır. */
 data class SharedTitle(val from: String, val title: String, val url: String, val episode: String?)
 
+/** Odada açık YouTube videosu: izleme sayfası Chrome'da açılır, kontrol [ownerName]'de. */
+data class YtVideo(val videoId: String, val title: String?, val ownerId: String, val ownerName: String)
+
 data class ChatLine(val from: String, val text: String, val mine: Boolean, val time: Long = System.currentTimeMillis())
 
 /**
@@ -46,9 +49,14 @@ object PartyState {
     var unread = 0
     /** Son paylaşılan başlık (karşıdan gelen). */
     var shared: SharedTitle? = null
+    /** Odadaki YouTube videosu (yoksa null). */
+    var yt: YtVideo? = null
 
     val isHost get() = hostId != null && hostId == myId
     val others get() = peers.filter { it.id != myId }
+
+    /** "ID:w" (aynı kişinin tarayıcı sayfası) → "ID" */
+    fun person(id: String) = id.substringBefore(':')
 
     private val main = Handler(Looper.getMainLooper())
     private val listeners = mutableSetOf<() -> Unit>()
@@ -93,7 +101,7 @@ object PartyState {
 
     fun reset() {
         room = null; conn = Conn.OFF; wasConnected = false; hostId = null; peers = emptyList()
-        syncLabel = "-"; rttMs = -1; chat.clear(); unread = 0; shared = null
+        syncLabel = "-"; rttMs = -1; chat.clear(); unread = 0; shared = null; yt = null
         changed()
     }
 }
